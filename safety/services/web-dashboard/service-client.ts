@@ -159,6 +159,15 @@ export class ServiceClient {
     return results.flatMap((result) => result?.guilds || []);
   }
 
+  async updateDiscordPresence(): Promise<any> {
+    try {
+      const results = await workerSocketHub.requestAll('discord-bot', 'update-presence');
+      return results.find((r) => r && typeof r === 'object') || { success: true };
+    } catch (e: any) {
+      return { success: false, error: e?.message || 'Discord worker unavailable' };
+    }
+  }
+
   async syncDiscordCommands(ageVerifyDisabled = false): Promise<any> {
     try {
       const results = await workerSocketHub.requestAll('discord-bot', 'sync-commands', { ageVerifyDisabled });

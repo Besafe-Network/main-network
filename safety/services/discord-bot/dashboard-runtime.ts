@@ -1363,7 +1363,7 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
 
   let presenceUpdateInterval: ReturnType<typeof setInterval> | null = null;
 
-  function applyMainBotShardPresence(specificShardId?: number) {
+  async function applyMainBotShardPresence(specificShardId?: number) {
     if (!client.user) return;
     const defaultShardId = shardConfig?.shardId ?? client.shard?.ids?.[0] ?? 0;
     const wsShardIds = client.ws?.shards?.size
@@ -1373,19 +1373,40 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
       : [defaultShardId];
 
     const targetShardIds = typeof specificShardId === 'number' ? [specificShardId] : wsShardIds;
-    const statusText = 'Keeping you safe with love ❤️';
+
+    let botStatus: 'online' | 'idle' | 'dnd' | 'invisible' = 'online';
+    let actType = ActivityType.Custom;
+    let statusText = 'Keeping you safe with love ❤️';
+    let activityUrl: string | undefined;
+
+    try {
+      const sysConfig: any = await SystemConfig.findOne({ id: 'main' }).lean();
+      if (sysConfig?.discordBotStatus && ['online', 'idle', 'dnd', 'invisible'].includes(sysConfig.discordBotStatus)) {
+        botStatus = sysConfig.discordBotStatus;
+      }
+      const cfgActivityType = (sysConfig?.discordBotActivityType || '').trim().toUpperCase();
+      if (cfgActivityType) actType = getActivityTypeEnum(cfgActivityType);
+      if (typeof sysConfig?.discordBotActivityText === 'string' && sysConfig.discordBotActivityText.trim()) {
+        statusText = sysConfig.discordBotActivityText.trim();
+      }
+      if (typeof sysConfig?.discordBotActivityUrl === 'string' && sysConfig.discordBotActivityUrl.trim()) {
+        activityUrl = sysConfig.discordBotActivityUrl.trim();
+      }
+    } catch (e) {
+      // Fall back to defaults if config is unavailable
+    }
 
     for (const sId of targetShardIds) {
       client.user.setPresence({
-        activities: [{ name: statusText, type: ActivityType.Custom }],
-        status: 'online',
+        activities: [{ name: statusText, type: actType, url: activityUrl }],
+        status: botStatus,
         shardId: sId,
       });
     }
   }
 
   client.on(Events.ShardReady, (readyShardId) => {
-    applyMainBotShardPresence(readyShardId);
+    void applyMainBotShardPresence(readyShardId);
   });
 
   const postTopggStats = async (targetClient: Client, token: string, serverCount: number, shardCount: number, label = '') => {
@@ -1443,9 +1464,9 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
     console.log(`Logged in as ${client.user?.tag}!`);
     
     // Set real-time per-shard bot status and refresh per shard every 5 minutes
-    applyMainBotShardPresence();
+    void applyMainBotShardPresence();
     if (presenceUpdateInterval) clearInterval(presenceUpdateInterval);
-    presenceUpdateInterval = setInterval(() => applyMainBotShardPresence(), 5 * 60 * 1000);
+    presenceUpdateInterval = setInterval(() => void applyMainBotShardPresence(), 5 * 60 * 1000);
 
     // Report server count to top.gg on boot and every 30 minutes
     void postMainBotTopggStats();
@@ -3862,5 +3883,5 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
   }
 
 
-  return { client, customBotsMap, getGuildDiscordClient, syncCustomBotForGuild, syncGlobalDiscordCommands };
+  return { client, customBotsMap, getGuildDiscordClient, syncCustomBotForGuild, syncGlobalDiscordCommands, updateMainBotPresence: applyMainBotShardPresence };
 }

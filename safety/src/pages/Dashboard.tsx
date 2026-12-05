@@ -475,6 +475,10 @@ export default function Dashboard() {
   const [newBotCookie, setNewBotCookie] = useState('');
   const [newBotTwoFactorLabel, setNewBotTwoFactorLabel] = useState('');
   const [disableAgeVerifyCommand, setDisableAgeVerifyCommand] = useState(false);
+  const [discordBotStatus, setDiscordBotStatus] = useState('online');
+  const [discordBotActivityType, setDiscordBotActivityType] = useState('CUSTOM');
+  const [discordBotActivityText, setDiscordBotActivityText] = useState('Keeping you safe with love ❤️');
+  const [discordBotActivityUrl, setDiscordBotActivityUrl] = useState('');
   const [isSyncingDiscordCommands, setIsSyncingDiscordCommands] = useState(false);
   const [discordSyncFeedback, setDiscordSyncFeedback] = useState<{ message: string; success: boolean; count?: number } | null>(null);
   const [isPruningServers, setIsPruningServers] = useState(false);
@@ -981,6 +985,10 @@ export default function Dashboard() {
             setTwoFactorAuthAccountId(config.twoFactorAuthAccountId || '');
             setVrchatBots(config.vrchatBots || []);
             setDisableAgeVerifyCommand(Boolean(config.disableAgeVerifyCommand));
+            setDiscordBotStatus(config.discordBotStatus || 'online');
+            setDiscordBotActivityType(config.discordBotActivityType || 'CUSTOM');
+            setDiscordBotActivityText(config.discordBotActivityText || 'Keeping you safe with love ❤️');
+            setDiscordBotActivityUrl(config.discordBotActivityUrl || '');
             configLoadedRef.current = true;
           }
         }
@@ -1034,7 +1042,11 @@ export default function Dashboard() {
           twoFactorAuthApiToken,
           twoFactorAuthAccountId,
           vrchatBots,
-          disableAgeVerifyCommand
+          disableAgeVerifyCommand,
+          discordBotStatus,
+          discordBotActivityType,
+          discordBotActivityText,
+          discordBotActivityUrl
         })
       });
       if (res.ok) {
@@ -6948,6 +6960,88 @@ export default function Dashboard() {
                     </div>
                   </div>
                 </div>
+              </div>
+
+              {/* DISCORD BOT PRESENCE */}
+              <div className="bg-white rounded-2xl border border-zinc-200/80 p-6 space-y-5 shadow-sm lg:col-span-3">
+                <div className="border-b border-zinc-100 pb-3 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Bot className="w-5 h-5 text-indigo-500" />
+                    <h3 className="font-black text-sm uppercase tracking-wider text-zinc-800">Discord Bot Status & Presence</h3>
+                  </div>
+                  <span className="px-2 py-0.5 rounded font-mono text-[9px] uppercase font-bold bg-indigo-100 text-indigo-800">
+                    {discordBotStatus.toUpperCase()}
+                  </span>
+                </div>
+
+                <p className="text-xs text-zinc-500 leading-relaxed font-mono">
+                  Control the main Discord bot's online status and activity text shown on its profile. Changes apply to all shards immediately after saving (and re-apply automatically every 5 minutes).
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div>
+                    <label className="block text-[10px] font-mono font-black uppercase opacity-65 mb-1">Online Status</label>
+                    <select
+                      value={discordBotStatus}
+                      onChange={(e) => setDiscordBotStatus(e.target.value)}
+                      className="w-full bg-zinc-50 border border-zinc-300 rounded-xl p-3 text-xs font-mono focus:outline-none focus:border-indigo-500 focus:bg-white"
+                    >
+                      <option value="online">Online</option>
+                      <option value="idle">Idle</option>
+                      <option value="dnd">Do Not Disturb</option>
+                      <option value="invisible">Invisible</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-mono font-black uppercase opacity-65 mb-1">Activity Type</label>
+                    <select
+                      value={discordBotActivityType}
+                      onChange={(e) => setDiscordBotActivityType(e.target.value)}
+                      className="w-full bg-zinc-50 border border-zinc-300 rounded-xl p-3 text-xs font-mono focus:outline-none focus:border-indigo-500 focus:bg-white"
+                    >
+                      <option value="CUSTOM">Custom Status</option>
+                      <option value="PLAYING">Playing</option>
+                      <option value="LISTENING">Listening</option>
+                      <option value="WATCHING">Watching</option>
+                      <option value="COMPETING">Competing</option>
+                      <option value="STREAMING">Streaming</option>
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-[10px] font-mono font-black uppercase opacity-65 mb-1">Activity Text</label>
+                    <input
+                      type="text"
+                      value={discordBotActivityText}
+                      onChange={(e) => setDiscordBotActivityText(e.target.value)}
+                      placeholder="Keeping you safe with love ❤️"
+                      maxLength={128}
+                      className="w-full bg-zinc-50 border border-zinc-300 rounded-xl p-3 text-xs font-mono focus:outline-none focus:border-indigo-500 focus:bg-white"
+                    />
+                  </div>
+
+                  {discordBotActivityType === 'STREAMING' && (
+                    <div className="sm:col-span-2 lg:col-span-4">
+                      <label className="block text-[10px] font-mono font-black uppercase opacity-65 mb-1">Stream URL (Twitch or YouTube only)</label>
+                      <input
+                        type="text"
+                        value={discordBotActivityUrl}
+                        onChange={(e) => setDiscordBotActivityUrl(e.target.value)}
+                        placeholder="https://www.twitch.tv/yourchannel"
+                        className="w-full bg-zinc-50 border border-zinc-300 rounded-xl p-3 text-xs font-mono focus:outline-none focus:border-indigo-500 focus:bg-white"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  onClick={handleUpdateSystemConfig}
+                  className="w-full py-3 bg-[#141414] text-white font-bold text-xs uppercase tracking-widest rounded-xl hover:bg-zinc-800 shadow-sm flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  Save Bot Presence
+                </button>
               </div>
 
               {/* STAFF & MODERATOR ROLE MANAGEMENT */}
