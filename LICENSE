@@ -13,9 +13,26 @@ to the limitations and conditions below.
 
 ## Limitations
 
-You may not provide the software to third parties as a hosted or managed
-service, where the service provides users with access to any substantial set
-of the features or functionality of the software.
+You may operate the software for your own private, non-commercial use,
+including hosting a private instance for a closed group of friends, family,
+or members of a private community or friends' server. Such private hosting
+is permitted only if it is entirely non-commercial and provided that:
+
+- access is limited to members of that private group and is not offered to
+  the general public;
+- you do not charge for access, accept payment, solicit donations in
+  exchange for access, or otherwise derive revenue from operating the
+  instance; and
+- you do not market or offer the instance as a hosted or managed service to
+  unrelated third parties or multiple independent customers.
+
+You may not operate any commercial instance of the software, and you may not
+publish, deploy, or offer a clone, fork-hosted service, or publicly
+accessible instance of the software (or a substantial set of its features)
+to the general public on the internet. Apart from the private hosting
+described above, you may not provide the software to third parties as a
+hosted or managed service, where the service provides users with access to
+any substantial set of the features or functionality of the software.
 
 You may not move, change, disable, or circumvent the license key functionality
 in the software, and you may not remove or obscure any functionality in the
@@ -95,7 +112,10 @@ licenses.
 
 Copyright (c) 2026 BeSafe Network.
 
-This project is licensed under the Elastic License 2.0 (ELv2): source code is
-public for transparency and contributions are welcome, but the software may
-not be provided to third parties as a hosted or managed service. If you need a
+This project is licensed under the Elastic License 2.0 (ELv2) with an
+explicit private-hosting allowance: source code is public for transparency
+and contributions are welcome, and users may self-host free, private,
+non-commercial instances for their own friends' groups and servers. The
+software may not be operated commercially, and no clone or publicly
+accessible instance may be offered to the general public. If you need a
 different arrangement, contact the maintainers.
