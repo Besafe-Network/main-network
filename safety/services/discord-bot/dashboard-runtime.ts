@@ -1726,8 +1726,9 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
       // 2. Reset age verification status and DOB on User model
       await User.findOneAndUpdate(
         { id: userId },
-        { 
-          $set: { isAgeVerified: false, vrchatAgeVerified: false }," type="string"<|sep|>          $unset: { dob: 1, ageVerifiedAt: 1 } 
+        {
+          $set: { isAgeVerified: false, vrchatAgeVerified: false },
+          $unset: { dob: 1, ageVerifiedAt: 1 }
         }
       );
 
@@ -1735,10 +1736,7 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
       await Admin.updateMany(
         { discordId: userId },
         { $set: { isAgeVerified: false, vrchatAgeVerified: false }, $unset: { dob: 1, ageVerifiedAt: 1 } }
-      ).catch(() => null); 
-          $unset: { dob: 1, ageVerifiedAt: 1 } 
-        }
-      );
+      ).catch(() => null);
 
       // 3. Unassign age role if in a guild
       let roleRemovedMsg = '';
