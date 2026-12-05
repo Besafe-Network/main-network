@@ -34,8 +34,11 @@ export default function DangerousPeople() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+
+  const ITEMS_PER_PAGE = 30;
 
   useEffect(() => {
     const token = localStorage.getItem('gg_token');
@@ -101,7 +104,7 @@ export default function DangerousPeople() {
   const fetchDangerousPeople = async (setLoadState = true) => {
     if (setLoadState) setLoading(true);
     try {
-      const res = await fetch('/api/public/dangerous');
+      const res = await fetch('/api/public/dangerous?limit=1000');
       if (res.ok) {
         const data = await res.json();
         setUsers(data);
@@ -123,6 +126,10 @@ export default function DangerousPeople() {
     user.id.includes(searchTerm) ||
     (user.caseNumber && user.caseNumber.toLowerCase().includes(searchTerm.toLowerCase()))
   );
+
+  const totalPages = Math.max(1, Math.ceil(filteredUsers.length / ITEMS_PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedUsers = filteredUsers.slice((safePage - 1) * ITEMS_PER_PAGE, safePage * ITEMS_PER_PAGE);
 
   // Profile View
   if (id) {
@@ -411,7 +418,7 @@ export default function DangerousPeople() {
             type="text" 
             placeholder="Search watchlist by ID or name..."
             value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
+            onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
             className="w-full bg-transparent p-3 pl-12 font-mono text-xs focus:outline-none text-[#141414] dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
           />
         </div>
@@ -435,7 +442,7 @@ export default function DangerousPeople() {
 
       {/* Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 pb-24">
-        {filteredUsers.map((user) => (
+        {paginatedUsers.map((user) => (
           <motion.div 
             key={user.caseNumber || user.id}
             initial={{ opacity: 0, y: 20 }}
@@ -574,6 +581,29 @@ export default function DangerousPeople() {
           </motion.div>
         ))}
       </div>
+
+      {/* Pagination */}
+      {filteredUsers.length > 0 && (
+        <div className="flex justify-between items-center bg-white dark:bg-zinc-900 border-2 border-[#141414] dark:border-zinc-700 p-4 shadow-[4px_4px_0px_0px_rgba(20,20,20,1)] dark:shadow-[4px_4px_0px_0px_rgba(0,0,0,0.5)]">
+          <button
+            onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+            disabled={safePage <= 1}
+            className="px-4 py-2 font-mono text-xs uppercase font-bold border-2 border-[#141414] dark:border-zinc-700 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-[#141414] hover:text-white dark:hover:bg-zinc-700 transition-colors"
+          >
+            ← Prev
+          </button>
+          <div className="font-mono text-[10px] uppercase opacity-60 text-[#141414] dark:text-zinc-300">
+            Page {safePage} of {totalPages} • {filteredUsers.length} Entries Identified
+          </div>
+          <button
+            onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+            disabled={safePage >= totalPages}
+            className="px-4 py-2 font-mono text-xs uppercase font-bold border-2 border-[#141414] dark:border-zinc-700 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-[#141414] hover:text-white dark:hover:bg-zinc-700 transition-colors"
+          >
+            Next →
+          </button>
+        </div>
+      )}
 
       {!loading && filteredUsers.length === 0 && (
         <div className="py-24 text-center border-2 border-dashed border-[#141414]/30 dark:border-zinc-700 bg-white/50 dark:bg-zinc-900/40 p-8 space-y-3">

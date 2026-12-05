@@ -441,7 +441,7 @@ const findUserByQuery = sharedFindUserByQuery;
   // 5. Watchlist & Dangerous People Feed
   app.get(['/api/v1/public/watchlist', '/api/public/watchlist', '/api/public/dangerous'], async (req, res) => {
     try {
-      const limit = Math.min(parseInt(req.query.limit as string) || 50, 100);
+      const limit = Math.min(parseInt(req.query.limit as string) || 50, 1000);
       const severity = req.query.severity as string;
 
       // 1. Fetch Watchlisted Ban Cases
