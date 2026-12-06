@@ -1,10 +1,14 @@
 import { Server as HttpServer } from 'node:http';
-import { Server as SocketIOServer, Socket } from 'socket.io';
+import { Server as SocketIOServer, Socket, RemoteSocket } from 'socket.io';
+import { createAdapter } from '@socket.io/redis-adapter';
+import { createClient, RedisClientType } from 'redis';
 
 export type WorkerService = 'discord-bot' | 'vrchat-bot';
 export type WorkerCommandHandler = (payload: any) => Promise<any> | any;
 export type WorkerCommandHandlers = Record<string, WorkerCommandHandler>;
 export type WorkerRequestHandler = (service: WorkerService, command: string, payload: any) => Promise<any> | any;
+
+type WorkerSocket = Socket | RemoteSocket<any, any>;
 
 interface WorkerCommandResponse {
   success: boolean;
@@ -12,15 +16,38 @@ interface WorkerCommandResponse {
   error?: string;
 }
 
+function createRedisSocketAdapter(): { adapter: any; pubClient: RedisClientType; subClient: RedisClientType } | null {
+  const url = process.env.SOCKET_IO_REDIS_URL || process.env.WORKER_HUB_REDIS_URL || process.env.REDIS_URL;
+  const host = process.env.REDIS_HOST;
+  if (!url && !host) return null;
+
+  const options: any = url
+    ? { url }
+    : {
+        socket: {
+          host,
+          port: parseInt(process.env.REDIS_PORT || '6379', 10) || 6379,
+        },
+        password: process.env.REDIS_PASSWORD || undefined,
+        database: process.env.REDIS_DB ? parseInt(process.env.REDIS_DB, 10) : undefined,
+      };
+
+  const pubClient = createClient(options);
+  const subClient = pubClient.duplicate();
+  return { adapter: createAdapter(pubClient, subClient), pubClient, subClient };
+}
+
 export class WorkerSocketHub {
   private io?: SocketIOServer;
   private workerRequestHandler?: WorkerRequestHandler;
+  private redisPubClient?: RedisClientType;
+  private redisSubClient?: RedisClientType;
 
   setWorkerRequestHandler(handler: WorkerRequestHandler) {
     this.workerRequestHandler = handler;
   }
 
-  attach(server: HttpServer, authToken: string) {
+  async attach(server: HttpServer, authToken: string) {
     if (this.io) return;
 
     const io = new SocketIOServer(server, {
@@ -31,6 +58,20 @@ export class WorkerSocketHub {
       maxHttpBufferSize: 50 * 1024 * 1024,
       transports: ['websocket', 'polling'],
     });
+
+    const redis = createRedisSocketAdapter();
+    if (redis) {
+      try {
+        await Promise.all([redis.pubClient.connect(), redis.subClient.connect()]);
+        io.adapter(redis.adapter);
+        this.redisPubClient = redis.pubClient;
+        this.redisSubClient = redis.subClient;
+        console.log('[Worker Socket] Redis adapter enabled — worker hub is shared across dashboard replicas');
+      } catch (error: any) {
+        console.error('[Worker Socket] Failed to connect Redis adapter; falling back to single-node mode:', error?.message || error);
+        await Promise.allSettled([redis.pubClient.quit(), redis.subClient.quit()]);
+      }
+    }
 
     io.use((socket, next) => {
       const { service, token } = socket.handshake.auth || {};
@@ -67,18 +108,18 @@ export class WorkerSocketHub {
     this.io = io;
   }
 
-  connectedCount(service: WorkerService): number {
-    return this.getWorkers(service).length;
+  async countWorkers(service: WorkerService): Promise<number> {
+    return (await this.getWorkers(service)).length;
   }
 
   private async waitForWorkers(
     service: WorkerService,
     shardId?: number,
     maxWaitMs = 12000
-  ): Promise<Socket[]> {
+  ): Promise<WorkerSocket[]> {
     const start = Date.now();
     while (Date.now() - start < maxWaitMs) {
-      const workers = this.getWorkers(service);
+      const workers = await this.getWorkers(service);
       if (workers.length > 0) {
         if (typeof shardId === 'number') {
           const exact = workers.find((candidate) => Number(candidate.data.workerMetadata?.shardId ?? 0) === shardId);
@@ -94,7 +135,7 @@ export class WorkerSocketHub {
   }
 
   async request(service: WorkerService, command: string, payload: any = {}): Promise<any> {
-    let workers = this.getWorkers(service);
+    let workers = await this.getWorkers(service);
     if (workers.length === 0) {
       workers = await this.waitForWorkers(service, undefined, 12000);
     }
@@ -104,15 +145,15 @@ export class WorkerSocketHub {
   }
 
   async requestShard(service: WorkerService, shardId: number, command: string, payload: any = {}): Promise<any> {
-    const findTarget = () => {
-      const workers = this.getWorkers(service);
+    const findTarget = async () => {
+      const workers = await this.getWorkers(service);
       const exact = workers.find((candidate) => Number(candidate.data.workerMetadata?.shardId ?? 0) === shardId);
       if (exact) return exact;
       if (workers.length === 1 && shardId === 0) return workers[0];
       return undefined;
     };
 
-    let worker = findTarget();
+    let worker = await findTarget();
     if (!worker) {
       const waited = await this.waitForWorkers(service, shardId, 12000);
       worker = waited[0];
@@ -122,7 +163,7 @@ export class WorkerSocketHub {
   }
 
   async requestAll(service: WorkerService, command: string, payload: any = {}, requireAll = false): Promise<any[]> {
-    let workers = this.getWorkers(service);
+    let workers = await this.getWorkers(service);
     if (workers.length === 0) {
       workers = await this.waitForWorkers(service, undefined, 12000);
     }
@@ -141,24 +182,35 @@ export class WorkerSocketHub {
     return responses.map((result) => result.value);
   }
 
-  private getWorkers(service: WorkerService): Socket[] {
+  private async getWorkers(service: WorkerService): Promise<WorkerSocket[]> {
     if (!this.io) return [];
-    return [...this.io.sockets.sockets.values()].filter(
-      (socket) => socket.connected && socket.data.workerService === service
-    );
+    const sockets = await this.io.fetchSockets().catch(() => []);
+    return sockets.filter(
+      (socket) => socket.data?.workerService === service
+    ) as WorkerSocket[];
   }
 
-  private sendCommand(socket: Socket, command: string, payload: any): Promise<any> {
+  private sendCommand(socket: WorkerSocket, command: string, payload: any): Promise<any> {
     return new Promise((resolve, reject) => {
       const timeoutMs = ['ban-guilds', 'unban-guilds', 'guild-data', 'create-backup', 'restore-backup'].includes(command)
         ? 120000
         : 20000;
-      socket.timeout(timeoutMs).emit('worker:command', { command, payload }, (timeoutError: Error | null, response: WorkerCommandResponse) => {
+      const emitter: any = socket.timeout(timeoutMs);
+      emitter.emit('worker:command', { command, payload }, (timeoutError: Error | null, response: WorkerCommandResponse) => {
         if (timeoutError) return reject(timeoutError);
         if (!response?.success) return reject(new Error(response?.error || `Worker command failed: ${command}`));
         resolve(response.data);
       });
     });
+  }
+
+  async close() {
+    await Promise.allSettled([
+      this.redisPubClient?.quit(),
+      this.redisSubClient?.quit(),
+    ]);
+    this.redisPubClient = undefined;
+    this.redisSubClient = undefined;
   }
 }
 

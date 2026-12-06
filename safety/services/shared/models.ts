@@ -254,6 +254,10 @@ export const systemConfigSchema = new mongoose.Schema({
     lastCheckedAt: { type: Date, default: Date.now }
   }],
   disableAgeVerifyCommand: { type: Boolean, default: false },
+  discordBotStatus: { type: String, enum: ['online', 'idle', 'dnd', 'invisible'], default: 'online' },
+  discordBotActivityType: { type: String, default: 'CUSTOM' },
+  discordBotActivityText: { type: String, default: 'Keeping you safe with love ❤️' },
+  discordBotActivityUrl: { type: String, default: '' },
   updatedAt: { type: Date, default: Date.now }
 });
 

@@ -640,7 +640,11 @@ export function registerAuthRoutes(app: express.Express, context: any) {
       twoFactorAuthApiToken: '',
       twoFactorAuthAccountId: '',
       vrchatBots: [],
-      disableAgeVerifyCommand: false
+      disableAgeVerifyCommand: false,
+      discordBotStatus: 'online',
+      discordBotActivityType: 'CUSTOM',
+      discordBotActivityText: 'Keeping you safe with love ❤️',
+      discordBotActivityUrl: ''
     });
   });
 
@@ -666,7 +670,11 @@ export function registerAuthRoutes(app: express.Express, context: any) {
       twoFactorAuthApiToken,
       twoFactorAuthAccountId,
       vrchatBots,
-      disableAgeVerifyCommand
+      disableAgeVerifyCommand,
+      discordBotStatus,
+      discordBotActivityType,
+      discordBotActivityText,
+      discordBotActivityUrl
     } = req.body || {};
 
     if (action === 'test-email' || testEmail === true) {
@@ -760,6 +768,20 @@ export function registerAuthRoutes(app: express.Express, context: any) {
     if (typeof disableAgeVerifyCommand === 'boolean') {
       updatePayload.disableAgeVerifyCommand = disableAgeVerifyCommand;
     }
+    const validBotStatuses = ['online', 'idle', 'dnd', 'invisible'];
+    const validActivityTypes = ['PLAYING', 'STREAMING', 'LISTENING', 'WATCHING', 'COMPETING', 'CUSTOM'];
+    if (typeof discordBotStatus === 'string' && validBotStatuses.includes(discordBotStatus)) {
+      updatePayload.discordBotStatus = discordBotStatus;
+    }
+    if (typeof discordBotActivityType === 'string' && validActivityTypes.includes(discordBotActivityType.trim().toUpperCase())) {
+      updatePayload.discordBotActivityType = discordBotActivityType.trim().toUpperCase();
+    }
+    if (typeof discordBotActivityText === 'string') {
+      updatePayload.discordBotActivityText = discordBotActivityText.trim().slice(0, 128);
+    }
+    if (typeof discordBotActivityUrl === 'string') {
+      updatePayload.discordBotActivityUrl = discordBotActivityUrl.trim().slice(0, 256);
+    }
     const updatedConfig = await SystemConfig.findOneAndUpdate(
       { id: 'main' },
       updatePayload,
@@ -780,7 +802,21 @@ export function registerAuthRoutes(app: express.Express, context: any) {
         console.error('[Discord Commands] Error during command sync on config save:', e?.message || e);
       }
     }
-    
+
+    // Push the new bot presence to all Discord shards immediately
+    if (
+      discordBotStatus !== undefined ||
+      discordBotActivityType !== undefined ||
+      discordBotActivityText !== undefined ||
+      discordBotActivityUrl !== undefined
+    ) {
+      try {
+        await serviceClient.updateDiscordPresence();
+      } catch (e: any) {
+        console.error('[Discord Presence] Error applying presence on config save:', e?.message || e);
+      }
+    }
+
     res.json({ success: true, config: updatedConfig, discordSync: discordSyncResult });
   });
 

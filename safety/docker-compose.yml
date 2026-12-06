@@ -49,6 +49,9 @@ services:
       - JWT_SECRET=${JWT_SECRET:-besafe-super-secret-jwt-key}
       - APP_URL=${APP_URL:-http://localhost:3000}
       - WORKER_AUTH_TOKEN=${WORKER_AUTH_TOKEN:?Set WORKER_AUTH_TOKEN in your environment}
+      - REDIS_HOST=${REDIS_HOST:-redis}
+      - REDIS_PORT=${REDIS_PORT:-6379}
+      - REDIS_DB=${REDIS_DB:-0}
       - SMTP_HOST=${SMTP_HOST:-}
       - SMTP_PORT=${SMTP_PORT:-}
       - SMTP_SECURE=${SMTP_SECURE:-}
@@ -63,6 +66,13 @@ services:
       - MAIL_FROM=${MAIL_FROM:-}
     depends_on:
       - mongo
+      - redis
+
+  # --- Redis (Socket.IO adapter so multiple web-dashboard replicas share the worker hub) ---
+  redis:
+    image: redis:8-alpine
+    container_name: besafe-redis
+    restart: unless-stopped
 
   # --- Service 2: VRChat Bot API & Worker ---
   vrchat-bot:

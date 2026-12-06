@@ -42,6 +42,7 @@ async function main() {
       () => discordRuntime.syncGlobalDiscordCommands(),
       {
         'sync-custom-bot': ({ guildData }: { guildData?: any }) => discordRuntime.syncCustomBotForGuild(guildData),
+        'update-presence': () => discordRuntime.updateMainBotPresence(),
       },
       discordRuntime.getGuildDiscordClient
     ),

@@ -147,7 +147,7 @@ export class ServiceClient {
 
   async getLiveDiscordGuilds(): Promise<any[]> {
     const expectedShards = config.shardCount || 1;
-    const connectedShards = workerSocketHub.connectedCount('discord-bot');
+    const connectedShards = await workerSocketHub.countWorkers('discord-bot');
     if (connectedShards < expectedShards) {
       throw new Error(`Discord workers are not fully connected (${connectedShards}/${expectedShards}); refusing to prune server records.`);
     }
@@ -157,6 +157,15 @@ export class ServiceClient {
       throw new Error(`Discord workers returned an incomplete guild snapshot (${results.length}/${expectedShards}); refusing to prune server records.`);
     }
     return results.flatMap((result) => result?.guilds || []);
+  }
+
+  async updateDiscordPresence(): Promise<any> {
+    try {
+      const results = await workerSocketHub.requestAll('discord-bot', 'update-presence');
+      return results.find((r) => r && typeof r === 'object') || { success: true };
+    } catch (e: any) {
+      return { success: false, error: e?.message || 'Discord worker unavailable' };
+    }
   }
 
   async syncDiscordCommands(ageVerifyDisabled = false): Promise<any> {

@@ -50,6 +50,7 @@ import {
   VerificationRequest,
   VRChatAlertTracker,
   VRChatAnnouncementHistory,
+  VRChatLinkRequest,
   cleanupSavedWatchlistAvatars,
   createGuildBackup,
   extractVRChatGroupId,
@@ -1539,6 +1540,7 @@ async function startServer() {
     VerificationRequest,
     VRChatAlertTracker,
     VRChatAnnouncementHistory,
+    VRChatLinkRequest,
     cleanupSavedWatchlistAvatars,
     createGuildBackup,
     extractVRChatGroupId,
@@ -1650,7 +1652,7 @@ async function startServer() {
     throw new Error(`Unsupported dashboard request from ${workerService}: ${command}`);
   });
 
-  startDashboardHttpServer(app, {
+  await startDashboardHttpServer(app, {
     serviceName,
     port: PORT,
     workerAuthToken: process.env.WORKER_AUTH_TOKEN,

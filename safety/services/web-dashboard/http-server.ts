@@ -19,7 +19,7 @@ function escapeAttribute(value: string): string {
   })[character] || character);
 }
 
-export function startDashboardHttpServer(app: express.Express, context: any) {
+export async function startDashboardHttpServer(app: express.Express, context: any) {
   const {
     serviceName,
     port,
@@ -163,7 +163,7 @@ export function startDashboardHttpServer(app: express.Express, context: any) {
   }
 
   const httpServer = createServer(app);
-  workerSocketHub.attach(httpServer, workerAuthToken || '');
+  await workerSocketHub.attach(httpServer, workerAuthToken || '');
   httpServer.listen(port, '0.0.0.0', () => {
     console.log(`[Web Dashboard] Listening on http://0.0.0.0:${port} (${serviceName})`);
   });
