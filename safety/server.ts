@@ -1652,7 +1652,7 @@ async function startServer() {
     throw new Error(`Unsupported dashboard request from ${workerService}: ${command}`);
   });
 
-  startDashboardHttpServer(app, {
+  await startDashboardHttpServer(app, {
     serviceName,
     port: PORT,
     workerAuthToken: process.env.WORKER_AUTH_TOKEN,

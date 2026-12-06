@@ -147,7 +147,7 @@ export class ServiceClient {
 
   async getLiveDiscordGuilds(): Promise<any[]> {
     const expectedShards = config.shardCount || 1;
-    const connectedShards = workerSocketHub.connectedCount('discord-bot');
+    const connectedShards = await workerSocketHub.countWorkers('discord-bot');
     if (connectedShards < expectedShards) {
       throw new Error(`Discord workers are not fully connected (${connectedShards}/${expectedShards}); refusing to prune server records.`);
     }
