@@ -290,6 +290,7 @@ export const guildSchema = new mongoose.Schema({
     customBanlistId: { type: String, default: "" },
     banlistSelectionMode: { type: String, enum: ['both', 'global', 'custom'], default: 'global' },
     customBotToken: { type: String, default: "" },
+    customBotTopggToken: { type: String, default: "" },
     customBotEnabled: { type: Boolean, default: false },
     customBotStatus: { type: String, enum: ['online', 'idle', 'dnd', 'invisible'], default: "online" },
     customBotActivityType: { type: String, default: "PLAYING" },
