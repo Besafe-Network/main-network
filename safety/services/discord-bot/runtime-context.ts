@@ -4,6 +4,15 @@ import { notifyAdmins } from '../shared/email';
 import { restoreGuildBackup } from '../web-dashboard/backup-restore';
 import { findUserByQuery } from '../web-dashboard/user-lookup';
 
+const BAN_TIMEOUT_MS = 10000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)),
+  ]);
+}
+
 export function createDiscordRuntimeContext(
   fetchVRChatDisplayName: (vrchatUserId: string) => Promise<string | null>,
   requestDashboardCommandFn?: (command: string, payload: any) => Promise<any>
@@ -186,7 +195,7 @@ export function createDiscordRuntimeContext(
 
       let existingBans: any = null;
       try {
-        existingBans = await guild.bans.fetch();
+        existingBans = await withTimeout(guild.bans.fetch(), BAN_TIMEOUT_MS, 'guild.bans.fetch');
       } catch {
         existingBans = null;
       }
@@ -199,7 +208,7 @@ export function createDiscordRuntimeContext(
             alreadyBanned = bannedIds.has(userId);
           } else {
             try {
-              alreadyBanned = !!(await guild.bans.fetch(userId));
+              alreadyBanned = !!(await withTimeout(guild.bans.fetch(userId), BAN_TIMEOUT_MS, 'guild.bans.fetch(userId)'));
             } catch {
               alreadyBanned = false;
             }
@@ -207,7 +216,7 @@ export function createDiscordRuntimeContext(
           if (alreadyBanned) continue;
 
           try {
-            await guild.bans.create(userId, { reason: `BeSafe Network Global Ban: ${reason}` });
+            await withTimeout(guild.bans.create(userId, { reason: `BeSafe Network Global Ban: ${reason}` }), BAN_TIMEOUT_MS, 'guild.bans.create');
             discordBansCount += 1;
             if (channel?.isTextBased()) {
               await channel.send(`🚨 **Global Ban Enforced**: User ${userId} was automatically banned.\nReason: ${reason}`).catch(() => null);

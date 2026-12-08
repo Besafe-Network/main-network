@@ -43,6 +43,15 @@ function getAppBaseUrl(): string {
   return withScheme.replace(/\/+$/, '');
 }
 
+const BAN_TIMEOUT_MS = 10000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)),
+  ]);
+}
+
 export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardConfig) {
   const { SystemConfig, Guild, cleanupUserDatabaseForTrustedOnly, syncAllBansAcrossPlatforms, findUserByQuery, serviceClient, resolveDiscordUser, getWatchlistAvatar, User, VerificationRequest, Log, ReputationRating, Admin, LinkCode, VRChatLinkRequest, checkAndAutoVerifyFromDiscord, createGuildBackup, ServerBackup, restoreGuildBackup, extractVRChatUserId, isAdultByDob, Report, safeSaveReport, notifyAdmins, BanCase, CustomBanlist, getAllVRChatAccounts, serviceName, setSyncDiscordCommandsRef } = context;
   const clientOptions: any = {
@@ -1175,6 +1184,7 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
 
     const isEnabled = !!settings.customBotEnabled;
     const token = (settings.customBotToken || '').trim();
+    const topggToken = (settings.customBotTopggToken || '').trim();
 
     if (!isEnabled || !token) {
       if (existingClient) {
@@ -1189,6 +1199,7 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
     }
 
     if (existingClient && (existingClient as any)._botToken === token) {
+      (existingClient as any)._topggToken = topggToken;
       if (existingClient.isReady() && existingClient.user) {
         const botStatus = (settings.customBotStatus || 'online') as any;
         const actType = getActivityTypeEnum(settings.customBotActivityType);
@@ -1231,6 +1242,7 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
     });
 
     (customClient as any)._botToken = token;
+    (customClient as any)._topggToken = topggToken;
 
     attachDiscordBotHandlers(customClient);
 
@@ -1268,9 +1280,12 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
         console.error(`[Custom Bot Manager] Failed to register slash commands for guild ${guildId}:`, cmdErr.message);
       }
 
-      // Report this custom bot's server count to top.gg using its own bot token
+      // Report this custom bot's server count to top.gg using its Top.gg API token
+      // (from the bot's top.gg dashboard — not the Discord bot token). Skipped if unset.
       const postCustomTopgg = async () => {
-        await postTopggStats(customClient, token, customClient.guilds.cache.size, 1, `custom bot ${customClient.user?.tag || guildId}`);
+        const tgToken = (customClient as any)._topggToken || '';
+        if (!tgToken) return;
+        await postTopggStats(customClient, tgToken, customClient.guilds.cache.size, 1, `custom bot ${customClient.user?.tag || guildId}`);
       };
       void postCustomTopgg();
       const topggInterval = setInterval(() => {
@@ -1334,10 +1349,12 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
               banReason = `Linked VRChat account is blacklisted on custom banlist "${customBanlist.name}" (${entry.reason || 'No reason specified'})`;
             }
           }
-          if (!userId || !isValidDiscordSnowflake(userId) || await guild.bans.fetch(userId).catch(() => null)) continue;
+          if (!userId || !isValidDiscordSnowflake(userId)) continue;
+          const existingBan = await withTimeout(guild.bans.fetch(userId), BAN_TIMEOUT_MS, 'guild.bans.fetch(userId)').catch(() => null);
+          if (existingBan) continue;
 
           try {
-            await guild.members.ban(userId, { reason: `Custom Banlist (${customBanlist.name}): ${banReason}` });
+            await withTimeout(guild.members.ban(userId, { reason: `Custom Banlist (${customBanlist.name}): ${banReason}` }), BAN_TIMEOUT_MS, 'guild.members.ban');
             const targetUser = await targetClient.users.fetch(userId).catch(() => null);
             const targetTag = targetUser?.tag || targetUser?.username || userId;
             await new Log({
@@ -1362,6 +1379,7 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
   }
 
   let presenceUpdateInterval: ReturnType<typeof setInterval> | null = null;
+  let topggTokenMissingWarned = false;
 
   async function applyMainBotShardPresence(specificShardId?: number) {
     if (!client.user) return;
@@ -1457,7 +1475,17 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
       }
     }
 
-    await postTopggStats(client, process.env.DISCORD_TOKEN || '', serverCount, shardCount);
+    // top.gg requires its own API token (bot dashboard -> Integrations & API),
+    // not the Discord bot token. Warn once if it isn't configured.
+    const topggToken = (process.env.TOPGG_TOKEN || '').trim();
+    if (!topggToken) {
+      if (!topggTokenMissingWarned) {
+        topggTokenMissingWarned = true;
+        console.warn('[Top.gg] TOPGG_TOKEN is not set; server count stats will not be posted.');
+      }
+      return;
+    }
+    await postTopggStats(client, topggToken, serverCount, shardCount);
   };
 
   client.on(Events.ClientReady, async () => {

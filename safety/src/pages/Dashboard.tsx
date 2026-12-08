@@ -394,6 +394,7 @@ export default function Dashboard() {
   const [isDeletingGuild, setIsDeletingGuild] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showCustomBotToken, setShowCustomBotToken] = useState(false);
+  const [showCustomBotTopggToken, setShowCustomBotTopggToken] = useState(false);
   const [view, setView] = useState<'profile' | 'platforms' | 'verify' | 'guilds' | 'admin' | 'bans' | 'lookup' | 'verifications' | 'developers' | 'apikeys' | 'settings' | 'banlists' | 'cases' | 'link' | 'georules' | 'apibots' | 'trustedcompanies'>('profile');
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [dashboardPassword, setDashboardPassword] = useState('');
@@ -5312,6 +5313,29 @@ export default function Dashboard() {
                           </p>
                         </div>
 
+                        <div className="space-y-2 md:col-span-2">
+                          <label className="block font-mono text-[10px] uppercase font-bold text-zinc-500">Top.gg API Token (Optional)</label>
+                          <div className="relative">
+                            <input
+                              type={showCustomBotTopggToken ? "text" : "password"}
+                              placeholder="Paste your custom bot's Top.gg API token here..."
+                              value={editingGuildSettings.customBotTopggToken || ''}
+                              onChange={(e) => setEditingGuildSettings({ ...editingGuildSettings, customBotTopggToken: e.target.value })}
+                              className="w-full bg-zinc-50 border-2 border-zinc-200 rounded-xl p-3 pr-10 font-mono text-xs focus:outline-none focus:border-indigo-500 focus:bg-white transition-all"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowCustomBotTopggToken(!showCustomBotTopggToken)}
+                              className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600 p-1"
+                            >
+                              {showCustomBotTopggToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                            </button>
+                          </div>
+                          <p className="text-[10px] text-zinc-400 font-serif leading-tight">
+                            Only needed if this custom bot has its own <a href="https://top.gg" target="_blank" rel="noreferrer" className="text-indigo-600 font-bold underline">top.gg</a> listing. Find it under the bot's page → Integrations &amp; API. Leave blank to skip stats posting.
+                          </p>
+                        </div>
+
                         <div className="space-y-2">
                           <label className="block font-mono text-[10px] uppercase font-bold text-zinc-500">Bot Online Status</label>
                           <select 
@@ -5814,6 +5838,7 @@ export default function Dashboard() {
                                 banlistSelectionMode: g.settings?.banlistSelectionMode ?? 'global',
                                 customBotEnabled: g.settings?.customBotEnabled ?? false,
                                 customBotToken: g.settings?.customBotToken ?? '',
+                                customBotTopggToken: g.settings?.customBotTopggToken ?? '',
                                 customBotStatus: g.settings?.customBotStatus ?? 'online',
                                 customBotActivityType: g.settings?.customBotActivityType ?? 'PLAYING',
                                 customBotActivityText: g.settings?.customBotActivityText ?? '',
