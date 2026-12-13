@@ -84,6 +84,14 @@ if (ffmpegPath) {
   process.env.FFMPEG_PATH = ffmpegPath;
 }
 
+if (!process.env.JWT_SECRET) {
+  if (process.env.NODE_ENV === 'production') {
+    console.error('[Security] JWT_SECRET must be set in production. Refusing to start with the insecure default.');
+    process.exit(1);
+  }
+  console.warn('[Security] JWT_SECRET is not set; using an insecure development default.');
+}
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
