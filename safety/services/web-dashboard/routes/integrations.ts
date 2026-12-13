@@ -1511,7 +1511,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       const guild = await Guild.findOne({ id: guildId });
       if (!guild) return res.status(404).json({ error: 'Guild not found' });
 
-      if (adminUser.role !== 'admin' && guild.ownerId !== adminUser.discordId) {
+      if (adminUser.role !== 'admin' && (!adminUser.discordId || guild.ownerId !== adminUser.discordId)) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
