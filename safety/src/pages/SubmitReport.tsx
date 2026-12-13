@@ -23,6 +23,7 @@ const SubmitReport = () => {
   const [attachments, setAttachments] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [replyLink, setReplyLink] = useState('');
   const [error, setError] = useState('');
 
   React.useEffect(() => {
@@ -92,6 +93,8 @@ const SubmitReport = () => {
       });
 
       if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setReplyLink(data.reportId ? `/report-reply?id=${data.reportId}${data.accessToken ? `&token=${data.accessToken}` : ''}` : '');
         setSubmitted(true);
       } else {
         const data = await res.json();
@@ -121,6 +124,14 @@ const SubmitReport = () => {
               Your report has been received by our moderation team. You will receive an email update once a decision is made.
             </p>
           </div>
+          {replyLink && (
+            <div className="space-y-2">
+              <Link to={replyLink} className="inline-block border-2 border-[#141414] px-8 py-3.5 font-mono text-xs uppercase font-bold hover:bg-[#141414] hover:text-white transition-colors">
+                Track & Reply To Report
+              </Link>
+              <p className="font-mono text-[10px] opacity-60">Bookmark this link. It is the only way to view your ticket.</p>
+            </div>
+          )}
           <Link to="/" className="inline-block bg-[#141414] text-white px-8 py-3.5 font-mono text-xs uppercase font-bold hover:bg-green-600 transition-colors">
             Return to Home
           </Link>

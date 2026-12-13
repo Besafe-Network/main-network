@@ -46,7 +46,8 @@ services:
       - PORT=3000
       - MONGO_URI=${MONGO_URI:-mongodb://mongo:27017/besafe}
       - MONGODB_URI=${MONGODB_URI:-}
-      - JWT_SECRET=${JWT_SECRET:-besafe-super-secret-jwt-key}
+      - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET in your environment}
+      - ADMIN_SETUP_TOKEN=${ADMIN_SETUP_TOKEN:-}
       - APP_URL=${APP_URL:-http://localhost:3000}
       - WORKER_AUTH_TOKEN=${WORKER_AUTH_TOKEN:?Set WORKER_AUTH_TOKEN in your environment}
       - REDIS_HOST=${REDIS_HOST:-redis}

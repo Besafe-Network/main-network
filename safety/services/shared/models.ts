@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import cryptoNode from 'crypto';
 import path from 'path';
 import fs from 'fs';
 import { ChannelType } from 'discord.js';
@@ -120,6 +121,7 @@ export const reportSchema = new mongoose.Schema({
     timestamp: { type: Date, default: Date.now }
   }],
   vrchatAccount: { type: String, default: "" },
+  accessToken: { type: String, select: false },
   createdAt: { type: Date, default: Date.now }
 });
 
@@ -140,8 +142,29 @@ export const appealSchema = new mongoose.Schema({
     attachments: [{ type: String }],
     timestamp: { type: Date, default: Date.now }
   }],
+  accessToken: { type: String, select: false },
   createdAt: { type: Date, default: Date.now }
 });
+
+// Public report/appeal ticket links require this secret in addition to the ticket ID.
+export function generateTicketAccessToken(): string {
+  return cryptoNode.randomBytes(24).toString('hex');
+}
+
+export function hasTicketAccess(ticket: any, token: unknown): boolean {
+  if (!ticket) return false;
+  if (!ticket.accessToken) return true; // legacy tickets created before access tokens existed
+  if (typeof token !== 'string' || !token) return false;
+  const expected = Buffer.from(String(ticket.accessToken));
+  const provided = Buffer.from(token);
+  return expected.length === provided.length && cryptoNode.timingSafeEqual(expected, provided);
+}
+
+function assignTicketAccessToken(this: any) {
+  if (this.isNew && !this.accessToken) this.accessToken = generateTicketAccessToken();
+}
+reportSchema.pre('save', assignTicketAccessToken);
+appealSchema.pre('save', assignTicketAccessToken);
 
 // --- Audit Log Schema ---
 export const logSchema = new mongoose.Schema({
@@ -290,7 +313,6 @@ export const guildSchema = new mongoose.Schema({
     customBanlistId: { type: String, default: "" },
     banlistSelectionMode: { type: String, enum: ['both', 'global', 'custom'], default: 'global' },
     customBotToken: { type: String, default: "" },
-    customBotTopggToken: { type: String, default: "" },
     customBotEnabled: { type: Boolean, default: false },
     customBotStatus: { type: String, enum: ['online', 'idle', 'dnd', 'invisible'], default: "online" },
     customBotActivityType: { type: String, default: "PLAYING" },
@@ -693,6 +715,15 @@ export function extractVRChatGroupId(input: string): string {
   const trimmed = input.trim();
   const grpMatch = trimmed.match(/grp_[a-zA-Z0-9\-_]+/);
   return grpMatch ? grpMatch[0] : trimmed;
+}
+
+export function toHttpUrlOrEmpty(input: unknown): string {
+  const value = typeof input === 'string' ? input.trim() : '';
+  return /^https?:\/\//i.test(value) ? value : '';
+}
+
+export function escapeRegex(input: string): string {
+  return String(input).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 export function extractVRChatUserId(input: string): string {

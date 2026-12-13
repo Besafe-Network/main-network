@@ -1,4 +1,5 @@
 import express from 'express';
+import { escapeRegex, toHttpUrlOrEmpty } from '../../shared/models';
 import { serviceClient } from '../service-client';
 import path from 'path';
 import fs from 'fs';
@@ -12,7 +13,7 @@ import axios from 'axios';
 import { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerStatus, StreamType, NoSubscriberBehavior, getVoiceConnection, VoiceConnectionStatus, entersState } from '@discordjs/voice';
 import * as EmailTemplates from '../../../emailService';
 import geoip from 'geoip-lite';
-import { sendEnterpriseAgeVerifyCallback } from '../enterprise-utils';
+import { sendEnterpriseAgeVerifyCallback, getWebhookUrlError } from '../enterprise-utils';
 import { restoreGuildBackup } from '../backup-restore';
 
 export function registerIntegrationsRoutes(app: express.Express, context: any) {
@@ -145,6 +146,14 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     });
   };
 
+  // Self-service enterprise endpoint keys only grant read/age-verify access; privileged partner routes need a staff-issued ApiKey.
+  const authenticatePartnerApiKey = (req: any, res: any, next: any) => authenticateApiKey(req, res, () => {
+    if (req.enterpriseEndpoint) {
+      return res.status(403).json({ error: 'Enterprise API keys cannot use partner bot endpoints. Use a staff-issued partner API key.' });
+    }
+    next();
+  });
+
   const authenticateApiKeyOrToken = async (req: any, res: any, next: any) => {
     const apiKey = extractApiKeyFromRequest(req);
     if (apiKey) {
@@ -159,17 +168,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         return next();
       }
 
-      const entDoc = await EnterpriseEndpoint.findOne({ apiKey });
-      if (entDoc) {
-        if (!entDoc.isActive) {
-          return res.status(403).json({ error: 'Enterprise API key is currently inactive or paused.' });
-        }
-        req.enterpriseEndpoint = entDoc;
-        req.apiKey = { key: entDoc.apiKey, botName: entDoc.name, botId: entDoc._id.toString(), ownerEmail: entDoc.developerEmail };
-        return next();
-      }
-
-      return res.status(403).json({ error: 'Invalid API key. An active registered API key is required.' });
+      return res.status(403).json({ error: 'Invalid API key. An active staff-issued partner API key is required.' });
     }
 
     const authHeader = req.headers['authorization'];
@@ -220,7 +219,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
   });
 
   // --- Partner Bot API (Protected by x-api-key) ---
-  app.post('/api/v1/private/verify', authenticateApiKey, async (req: any, res) => {
+  app.post('/api/v1/private/verify', authenticatePartnerApiKey, async (req: any, res) => {
     try {
       const { userId, idPhoto, facePhoto, dob } = req.body;
       if (!userId || !idPhoto || !facePhoto || !dob) {
@@ -247,7 +246,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
-  app.post('/api/v1/private/ban', authenticateApiKey, async (req: any, res) => {
+  app.post('/api/v1/private/ban', authenticatePartnerApiKey, async (req: any, res) => {
     try {
       const { userId, reason, vrchatUserId, evidence } = req.body;
       if (!userId || !reason) {
@@ -299,7 +298,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
-  app.post('/api/v1/private/unban', authenticateApiKey, async (req: any, res) => {
+  app.post('/api/v1/private/unban', authenticatePartnerApiKey, async (req: any, res) => {
     try {
       const { userId, reason } = req.body;
       if (!userId) {
@@ -327,7 +326,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
-  app.post(['/api/v1/private/rep-adjust', '/api/v1/private/reputation'], authenticateApiKey, async (req: any, res) => {
+  app.post(['/api/v1/private/rep-adjust', '/api/v1/private/reputation'], authenticatePartnerApiKey, async (req: any, res) => {
     try {
       const { userId, delta, reason, raterId, rating } = req.body;
       if (!userId) {
@@ -385,7 +384,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
-  app.post('/api/v1/private/report', authenticateApiKey, async (req: any, res) => {
+  app.post('/api/v1/private/report', authenticatePartnerApiKey, async (req: any, res) => {
     try {
       const { targetUserId, reporterUserId, reason, evidence } = req.body;
       if (!targetUserId || !reason) {
@@ -404,13 +403,13 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
       await notifyAdmins('New Report (API)', `A new report has been submitted via API for user ${targetUserId} by ${req.apiKey.botName}.\nReason: ${reason}`);
 
-      res.json({ success: true, reportId: report._id });
+      res.json({ success: true, reportId: report._id, accessToken: (report as any).accessToken });
     } catch (e) {
       res.status(500).json({ error: 'Internal server error' });
     }
   });
 
-  app.post('/api/v1/private/appeal', authenticateApiKey, async (req: any, res) => {
+  app.post('/api/v1/private/appeal', authenticatePartnerApiKey, async (req: any, res) => {
     try {
       const { userId, email, reason } = req.body;
       if (!userId || !email || !reason) {
@@ -422,7 +421,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
       await notifyAdmins('New Ban Appeal (API)', `A new appeal has been submitted via API for user ${userId} by ${req.apiKey.botName}.\nReason: ${reason}`);
 
-      res.json({ success: true, appealId: appeal._id });
+      res.json({ success: true, appealId: appeal._id, accessToken: (appeal as any).accessToken });
     } catch (e) {
       res.status(500).json({ error: 'Internal server error' });
     }
@@ -441,7 +440,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       apiToken = req.body?.token || req.query?.token || req.query?.apiKey;
     }
 
-    if (!apiToken) {
+    if (typeof apiToken !== 'string' || !apiToken.trim()) {
       return res.status(401).json({
         error: 'API token required. Provide via x-api-key header or Authorization: Bearer <token>'
       });
@@ -647,31 +646,41 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
   });
 
   // --- Developer Portal Management Endpoints ---
-  app.get('/api/v1/enterprise/endpoints', async (req: any, res: any) => {
+  // Signed-in users manage endpoints registered to their account email; admins/moderators manage all.
+  const resolveEnterpriseOwner = async (req: any, res: any, next: any) => {
     try {
-      const email = req.query?.email ? String(req.query.email).trim().toLowerCase() : null;
-      const apiKey = req.query?.apiKey || req.headers['x-api-key'];
+      const adminUser: any = await Admin.findById(req.user?.id).select('role email').lean();
+      if (!adminUser) return res.status(401).json({ error: 'Please sign in to manage enterprise endpoints.' });
+      req.enterpriseOwner = {
+        isStaff: adminUser.role === 'admin' || adminUser.role === 'moderator',
+        email: String(adminUser.email || '').trim().toLowerCase(),
+      };
+      next();
+    } catch (e) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  };
 
-      // If token provided and user is admin/mod, allow seeing all
-      const authHeader = req.headers['authorization'];
-      const token = authHeader && authHeader.split(' ')[1];
-      let isAdminUser = false;
-      if (token) {
-        try {
-          const decoded: any = jwt.verify(token, process.env.JWT_SECRET || 'secret');
-          if (decoded && (decoded.role === 'admin' || decoded.role === 'moderator')) {
-            isAdminUser = true;
-          }
-        } catch (_) {}
-      }
+  const findOwnedEnterpriseEndpoint = async (req: any) => {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return null;
+    const endpoint = await EnterpriseEndpoint.findById(req.params.id);
+    if (!endpoint) return null;
+    const { isStaff, email } = req.enterpriseOwner;
+    if (isStaff || (email && endpoint.developerEmail === email)) return endpoint;
+    return null;
+  };
 
-      let query: any = {};
-      if (!isAdminUser) {
-        if (apiKey) {
-          query.apiKey = apiKey;
-        } else if (email) {
-          query.developerEmail = email;
-        }
+  app.get('/api/v1/enterprise/endpoints', authenticateToken, resolveEnterpriseOwner, async (req: any, res: any) => {
+    try {
+      const { isStaff, email } = req.enterpriseOwner;
+      const requestedEmail = req.query?.email ? String(req.query.email).trim().toLowerCase() : '';
+
+      let query: any;
+      if (isStaff) {
+        query = requestedEmail ? { developerEmail: requestedEmail } : {};
+      } else {
+        if (!email) return res.json([]);
+        query = { developerEmail: email };
       }
 
       const endpoints = await EnterpriseEndpoint.find(query).sort({ createdAt: -1 });
@@ -681,17 +690,23 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
-  app.post('/api/v1/enterprise/endpoints', async (req: any, res: any) => {
+  app.post('/api/v1/enterprise/endpoints', authenticateToken, resolveEnterpriseOwner, async (req: any, res: any) => {
     try {
-      const { name, webhookUrl, developerEmail, description, secretKey } = req.body;
+      const { name, webhookUrl, description, secretKey } = req.body;
+      const { isStaff, email } = req.enterpriseOwner;
+      const developerEmail = isStaff ? (req.body.developerEmail || email) : email;
+      if (!isStaff && !email) {
+        return res.status(400).json({ error: 'Add an email address to your account before registering an enterprise endpoint.' });
+      }
       if (!name || !webhookUrl || !developerEmail) {
         return res.status(400).json({ error: 'name, webhookUrl, and developerEmail are required' });
       }
 
       const cleanEmail = String(developerEmail).trim().toLowerCase();
       const cleanUrl = String(webhookUrl).trim();
-      if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) {
-        return res.status(400).json({ error: 'webhookUrl must be a valid http or https URL' });
+      const webhookUrlError = getWebhookUrlError(cleanUrl);
+      if (webhookUrlError) {
+        return res.status(400).json({ error: webhookUrlError });
       }
 
       const randomHex = cryptoNode.randomBytes(16).toString('hex');
@@ -722,18 +737,28 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
-  app.put('/api/v1/enterprise/endpoints/:id', async (req: any, res: any) => {
+  app.put('/api/v1/enterprise/endpoints/:id', authenticateToken, resolveEnterpriseOwner, async (req: any, res: any) => {
     try {
+      const owned = await findOwnedEnterpriseEndpoint(req);
+      if (!owned) return res.status(404).json({ error: 'Endpoint not found' });
+
       const { name, webhookUrl, developerEmail, description, secretKey, isActive } = req.body;
       const updateData: any = { updatedAt: new Date() };
       if (name) updateData.name = String(name).trim();
-      if (webhookUrl) updateData.webhookUrl = String(webhookUrl).trim();
-      if (developerEmail) updateData.developerEmail = String(developerEmail).trim().toLowerCase();
+      if (webhookUrl) {
+        const cleanUrl = String(webhookUrl).trim();
+        const webhookUrlError = getWebhookUrlError(cleanUrl);
+        if (webhookUrlError) {
+          return res.status(400).json({ error: webhookUrlError });
+        }
+        updateData.webhookUrl = cleanUrl;
+      }
+      if (developerEmail && req.enterpriseOwner.isStaff) updateData.developerEmail = String(developerEmail).trim().toLowerCase();
       if (description !== undefined) updateData.description = String(description).trim();
       if (secretKey !== undefined) updateData.secretKey = String(secretKey).trim();
       if (isActive !== undefined) updateData.isActive = Boolean(isActive);
 
-      const endpoint = await EnterpriseEndpoint.findByIdAndUpdate(req.params.id, { $set: updateData }, { new: true });
+      const endpoint = await EnterpriseEndpoint.findByIdAndUpdate(owned._id, { $set: updateData }, { new: true });
       if (!endpoint) return res.status(404).json({ error: 'Endpoint not found' });
       res.json({ success: true, endpoint });
     } catch (e: any) {
@@ -741,10 +766,11 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
-  app.delete('/api/v1/enterprise/endpoints/:id', async (req: any, res: any) => {
+  app.delete('/api/v1/enterprise/endpoints/:id', authenticateToken, resolveEnterpriseOwner, async (req: any, res: any) => {
     try {
-      const endpoint = await EnterpriseEndpoint.findByIdAndDelete(req.params.id);
-      if (!endpoint) return res.status(404).json({ error: 'Endpoint not found' });
+      const owned = await findOwnedEnterpriseEndpoint(req);
+      if (!owned) return res.status(404).json({ error: 'Endpoint not found' });
+      await EnterpriseEndpoint.deleteOne({ _id: owned._id });
       res.json({ success: true, message: 'Endpoint removed' });
     } catch (e: any) {
       res.status(500).json({ error: 'Failed to delete enterprise endpoint' });
@@ -752,9 +778,9 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
   });
 
   // Webhook Test Ping
-  app.post('/api/v1/enterprise/endpoints/:id/test', async (req: any, res: any) => {
+  app.post('/api/v1/enterprise/endpoints/:id/test', authenticateToken, resolveEnterpriseOwner, async (req: any, res: any) => {
     try {
-      const endpoint = await EnterpriseEndpoint.findById(req.params.id);
+      const endpoint = await findOwnedEnterpriseEndpoint(req);
       if (!endpoint) return res.status(404).json({ error: 'Endpoint not found' });
 
       const testPayload = {
@@ -806,9 +832,11 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
   });
 
   // Delivery logs
-  app.get('/api/v1/enterprise/endpoints/:id/logs', async (req: any, res: any) => {
+  app.get('/api/v1/enterprise/endpoints/:id/logs', authenticateToken, resolveEnterpriseOwner, async (req: any, res: any) => {
     try {
-      const logs = await EnterpriseVerificationLog.find({ endpointId: req.params.id })
+      const endpoint = await findOwnedEnterpriseEndpoint(req);
+      if (!endpoint) return res.status(404).json({ error: 'Endpoint not found' });
+      const logs = await EnterpriseVerificationLog.find({ endpointId: endpoint._id.toString() })
         .sort({ timestamp: -1 })
         .limit(50);
       res.json(logs);
@@ -829,7 +857,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         banlist = await CustomBanlist.findOne({
           $or: [
             { name: listId },
-            { name: new RegExp(`^${listId.replace(/[-_]/g, ' ')}$`, 'i') }
+            { name: new RegExp(`^${escapeRegex(listId.replace(/[-_]/g, ' '))}$`, 'i') }
           ]
         });
       }
@@ -874,12 +902,15 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         banlist = await CustomBanlist.findOne({
           $or: [
             { name: listId },
-            { name: new RegExp(`^${listId.replace(/[-_]/g, ' ')}$`, 'i') }
+            { name: new RegExp(`^${escapeRegex(listId.replace(/[-_]/g, ' '))}$`, 'i') }
           ]
         });
       }
       if (!banlist) {
         return res.status(404).json({ error: 'Custom banlist not found' });
+      }
+      if (!(await tokenUserCanManageBanlist(req, banlist))) {
+        return res.status(403).json({ error: 'Permission denied' });
       }
 
       const normalizedTargetId = targetId.trim();
@@ -946,12 +977,15 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         banlist = await CustomBanlist.findOne({
           $or: [
             { name: listId },
-            { name: new RegExp(`^${listId.replace(/[-_]/g, ' ')}$`, 'i') }
+            { name: new RegExp(`^${escapeRegex(listId.replace(/[-_]/g, ' '))}$`, 'i') }
           ]
         });
       }
       if (!banlist) {
         return res.status(404).json({ error: 'Custom banlist not found' });
+      }
+      if (!(await tokenUserCanManageBanlist(req, banlist))) {
+        return res.status(403).json({ error: 'Permission denied' });
       }
 
       const initialLength = banlist.entries.length;
@@ -993,7 +1027,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         banlist = await CustomBanlist.findOne({
           $or: [
             { name: listId },
-            { name: new RegExp(`^${listId.replace(/[-_]/g, ' ')}$`, 'i') }
+            { name: new RegExp(`^${escapeRegex(listId.replace(/[-_]/g, ' '))}$`, 'i') }
           ]
         });
       }
@@ -1024,11 +1058,36 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
+  // JWT callers may only manage guilds they own (admins: any). API key callers are approved partners.
+  const tokenUserCanManageGuild = async (req: any, guild: any): Promise<boolean> => {
+    if (!req.user) return true;
+    const adminUser = await Admin.findById(req.user.id).select('role discordId').lean();
+    if (!adminUser) return false;
+    if (adminUser.role === 'admin') return true;
+    return Boolean(guild && adminUser.discordId && guild.ownerId === adminUser.discordId);
+  };
+
+  const tokenUserCanManageBanlist = async (req: any, banlist: any): Promise<boolean> => {
+    if (!req.user) return true;
+    const adminUser = await Admin.findById(req.user.id).select('role').lean();
+    if (!adminUser) return false;
+    return adminUser.role === 'admin' || banlist.ownerId === String(req.user.id);
+  };
+
+  const toPublicGuildSettings = (settings: any) => {
+    const plain = typeof settings?.toObject === 'function' ? settings.toObject() : { ...(settings || {}) };
+    delete plain.customBotToken;
+    return plain;
+  };
+
   // --- Guild Node Management API Endpoints ---
   app.get('/api/v1/guilds/:guildId/settings', authenticateApiKeyOrToken, async (req: any, res) => {
     try {
       const { guildId } = req.params;
       let guild = await Guild.findOne({ id: guildId });
+      if (!(await tokenUserCanManageGuild(req, guild))) {
+        return res.status(403).json({ error: 'Permission denied' });
+      }
       if (!guild) {
         return res.json({
           guildId,
@@ -1048,7 +1107,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       res.json({
         guildId: guild.id,
         name: guild.name || `Discord Guild ${guild.id}`,
-        settings: guild.settings || {}
+        settings: toPublicGuildSettings(guild.settings)
       });
     } catch (e) {
       res.status(500).json({ error: 'Failed to fetch guild settings' });
@@ -1063,12 +1122,18 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       const { guildId } = req.params;
       const body = req.body || {};
       const { name, settings, ...directSettings } = body;
-      const newSettings = {
+      const newSettings: Record<string, any> = {
         ...directSettings,
         ...(typeof settings === 'object' && settings !== null ? settings : {})
       };
+      for (const key of Object.keys(newSettings)) {
+        if (key.startsWith('customBot')) delete newSettings[key];
+      }
 
       let guild = await Guild.findOne({ id: guildId });
+      if (!(await tokenUserCanManageGuild(req, guild))) {
+        return res.status(403).json({ error: 'Permission denied' });
+      }
       if (!guild) {
         guild = new Guild({
           id: guildId,
@@ -1091,7 +1156,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         guildId: guild.id,
         name: guild.name || `Discord Guild ${guild.id}`,
         message: 'Guild node configuration updated successfully.',
-        settings: guild.settings
+        settings: toPublicGuildSettings(guild.settings)
       });
     } catch (e) {
       res.status(500).json({ error: 'Failed to update guild settings' });
@@ -1102,6 +1167,9 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     try {
       const { guildId } = req.params;
       let guild = await Guild.findOne({ id: guildId });
+      if (!(await tokenUserCanManageGuild(req, guild))) {
+        return res.status(403).json({ error: 'Permission denied' });
+      }
       const bannedCount = await User.countDocuments({ isBanned: true });
 
       res.json({
@@ -1180,7 +1248,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         if (single) requests = [single];
       }
       if (requests.length === 0 && email) {
-        requests = await ApiKeyRequest.find({ developerEmail: new RegExp(`^${email}$`, 'i') })
+        requests = await ApiKeyRequest.find({ developerEmail: new RegExp(`^${escapeRegex(email)}$`, 'i') })
           .sort({ createdAt: -1 })
           .limit(10)
           .lean();
@@ -1188,7 +1256,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
       // Check if an active ApiKey has been issued for this email
       const issuedKeys = email
-        ? await ApiKey.find({ ownerEmail: new RegExp(`^${email}$`, 'i') })
+        ? await ApiKey.find({ ownerEmail: new RegExp(`^${escapeRegex(email)}$`, 'i') })
             .select('botName botId isRevoked createdAt lastUsedAt')
             .sort({ createdAt: -1 })
             .lean()
@@ -1351,8 +1419,8 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
           isListed: Boolean(cleanedSettings.publicListing.isListed),
           description: String(cleanedSettings.publicListing.description || ''),
           category: String(cleanedSettings.publicListing.category || 'General Community'),
-          inviteUrl: String(cleanedSettings.publicListing.inviteUrl || ''),
-          iconUrl: String(cleanedSettings.publicListing.iconUrl || guild.publicListing?.iconUrl || ''),
+          inviteUrl: toHttpUrlOrEmpty(cleanedSettings.publicListing.inviteUrl),
+          iconUrl: toHttpUrlOrEmpty(cleanedSettings.publicListing.iconUrl || guild.publicListing?.iconUrl),
           memberCount: Number(cleanedSettings.publicListing.memberCount || guild.publicListing?.memberCount || 0)
         };
       }
@@ -1443,6 +1511,10 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       const guild = await Guild.findOne({ id: guildId });
       if (!guild) return res.status(404).json({ error: 'Guild not found' });
 
+      if (adminUser.role !== 'admin' && (!adminUser.discordId || guild.ownerId !== adminUser.discordId)) {
+        return res.status(403).json({ error: 'Permission denied' });
+      }
+
       let discordGuild;
       try {
         discordGuild = await serviceClient.fetchDiscordGuildData(guildId);
@@ -1481,9 +1553,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
   const canManageGuildBackup = (adminUser: any, guild: any) => {
     if (!adminUser) return false;
     if (adminUser.role === 'admin' || adminUser.role === 'moderator') return true;
-    if (!guild || !guild.ownerId) return true;
-    if (adminUser.discordId && guild.ownerId === adminUser.discordId) return true;
-    return true; // Authenticated dashboard user managing server
+    return Boolean(guild?.ownerId && adminUser.discordId && guild.ownerId === adminUser.discordId);
   };
 
   app.get('/api/user/guilds/:guildId/backups', authenticateToken, async (req: any, res) => {
@@ -1493,7 +1563,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       if (!adminUser) return res.status(404).json({ error: 'User not found' });
 
       const guild = await Guild.findOne({ id: guildId });
-      if (guild && !canManageGuildBackup(adminUser, guild)) {
+      if (!canManageGuildBackup(adminUser, guild)) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
@@ -1513,7 +1583,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       if (!adminUser) return res.status(404).json({ error: 'User not found' });
 
       const guild = await Guild.findOne({ id: guildId });
-      if (guild && !canManageGuildBackup(adminUser, guild)) {
+      if (!canManageGuildBackup(adminUser, guild)) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
@@ -1546,13 +1616,13 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       if (!adminUser) return res.status(404).json({ error: 'User not found' });
 
       const guild = await Guild.findOne({ id: guildId });
-      if (guild && !canManageGuildBackup(adminUser, guild)) {
+      if (!canManageGuildBackup(adminUser, guild)) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
-      let backup = await ServerBackup.findById(backupId).catch(() => null);
+      let backup = await ServerBackup.findOne({ _id: backupId, guildId }).catch(() => null);
       if (!backup) {
-        backup = await ServerBackup.findOne({ id: backupId }).catch(() => null);
+        backup = await ServerBackup.findOne({ id: backupId, guildId }).catch(() => null);
       }
       if (!backup) return res.status(404).json({ error: 'Backup snapshot not found' });
 
@@ -1585,19 +1655,16 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       if (!adminUser) return res.status(404).json({ error: 'User not found' });
 
       const guild = await Guild.findOne({ id: guildId });
-      if (guild && !canManageGuildBackup(adminUser, guild)) {
+      if (!canManageGuildBackup(adminUser, guild)) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
       let deleted = null;
       if (mongoose.Types.ObjectId.isValid(backupId)) {
-        deleted = await ServerBackup.findOneAndDelete({ _id: backupId }).catch(() => null);
+        deleted = await ServerBackup.findOneAndDelete({ _id: backupId, guildId }).catch(() => null);
       }
       if (!deleted) {
-        deleted = await ServerBackup.findOneAndDelete({ id: backupId }).catch(() => null);
-      }
-      if (!deleted) {
-        deleted = await ServerBackup.findByIdAndDelete(backupId).catch(() => null);
+        deleted = await ServerBackup.findOneAndDelete({ id: backupId, guildId }).catch(() => null);
       }
 
       if (!deleted) {
@@ -1626,13 +1693,13 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       if (!adminUser) return res.status(404).json({ error: 'User not found' });
 
       const guild = await Guild.findOne({ id: guildId });
-      if (guild && !canManageGuildBackup(adminUser, guild)) {
+      if (!canManageGuildBackup(adminUser, guild)) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
-      let backup = await ServerBackup.findById(backupId).catch(() => null);
+      let backup = await ServerBackup.findOne({ _id: backupId, guildId }).catch(() => null);
       if (!backup) {
-        backup = await ServerBackup.findOne({ id: backupId }).catch(() => null);
+        backup = await ServerBackup.findOne({ id: backupId, guildId }).catch(() => null);
       }
       if (!backup) return res.status(404).json({ error: 'Backup not found' });
 
@@ -1653,7 +1720,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       if (!adminUser) return res.status(404).json({ error: 'User not found' });
 
       const guild = await Guild.findOne({ id: guildId });
-      if (guild && !canManageGuildBackup(adminUser, guild)) {
+      if (!canManageGuildBackup(adminUser, guild)) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 

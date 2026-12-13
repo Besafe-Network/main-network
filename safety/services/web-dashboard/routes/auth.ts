@@ -408,6 +408,9 @@ export function registerAuthRoutes(app: express.Express, context: any) {
 
   app.post('/api/auth/reset-password', async (req, res) => {
     const { token, password } = req.body;
+    if (typeof token !== 'string' || !token || typeof password !== 'string' || !password) {
+      return res.status(400).json({ error: 'Reset token and new password are required.' });
+    }
     const admin = await Admin.findOne({
       resetPasswordToken: token,
       resetPasswordExpires: { $gt: new Date() }
@@ -445,7 +448,7 @@ export function registerAuthRoutes(app: express.Express, context: any) {
 
       await notifyAdmins('New Subject Report', `A new safety report has been filed against ${targetDisplayName || targetUserId} (${targetUserId}) by ${reporterUserId}.${cleanedVrchat ? ` Connected VRChat Account ID: ${cleanedVrchat}` : ''}`);
 
-      res.json({ success: true, reportId: report._id });
+      res.json({ success: true, reportId: report._id, accessToken: (report as any).accessToken });
     } catch (e) {
       console.error(e);
       res.status(500).json({ error: 'Failed to submit report' });
@@ -457,8 +460,21 @@ export function registerAuthRoutes(app: express.Express, context: any) {
     const count = await Admin.countDocuments({ role: 'admin' });
     if (count > 0) return res.status(403).json({ error: 'Setup already completed' });
 
+    const expectedSetupToken = process.env.ADMIN_SETUP_TOKEN || '';
+    if (!expectedSetupToken) {
+      return res.status(503).json({ error: 'Admin setup is disabled. Set ADMIN_SETUP_TOKEN on the server to create the first admin.', setupTokenRequired: true });
+    }
+    const provided = typeof req.body?.setupToken === 'string' ? req.body.setupToken : '';
+    const expectedBuf = Buffer.from(expectedSetupToken);
+    const providedBuf = Buffer.from(provided);
+    if (providedBuf.length !== expectedBuf.length || !cryptoNode.timingSafeEqual(providedBuf, expectedBuf)) {
+      return res.status(401).json({ error: 'Invalid setup token', setupTokenRequired: true });
+    }
+
     const { username, password } = req.body;
-    if (!username || !password) return res.status(400).json({ error: 'Username and password required' });
+    if (typeof username !== 'string' || !username || typeof password !== 'string' || !password) {
+      return res.status(400).json({ error: 'Username and password required' });
+    }
     
     const hashedPassword = await bcrypt.hash(password, 10);
     const newAdmin = new Admin({ 
@@ -473,31 +489,36 @@ export function registerAuthRoutes(app: express.Express, context: any) {
   });
 
   // Age Verification Routes (Handles direct website submissions, Discord submissions, and instant auto-verify)
+  // Auto-verification only ever matches the signed-in account's own email / linked Discord ID.
+  // Body-supplied identifiers are ignored so callers cannot claim (or read) another user's verification.
   app.post('/api/verify/auto-check', async (req: any, res: any) => {
     try {
-      let email = req.body?.email || req.body?.mail;
-      let discordId = req.body?.discordId || req.body?.userId;
+      let email: string | null = null;
+      let discordId: string | null = null;
       let adminId: string | null = null;
 
-      // Check if user is logged in
       const authHeader = req.headers['authorization'];
       if (authHeader && authHeader.startsWith('Bearer ')) {
         try {
           const token = authHeader.split(' ')[1];
           const decoded: any = jwt.verify(token, process.env.JWT_SECRET || 'secret');
           if (decoded && decoded.id) {
-            adminId = decoded.id;
-            const adminUser = await Admin.findById(adminId);
+            const adminUser = await Admin.findById(decoded.id);
             if (adminUser) {
-              if (!email && adminUser.email) email = adminUser.email;
-              if (!discordId && adminUser.discordId) discordId = adminUser.discordId;
+              adminId = adminUser._id.toString();
+              email = adminUser.email || null;
+              discordId = adminUser.discordId || null;
             }
           }
         } catch (e) {}
       }
 
+      if (!adminId) {
+        return res.status(401).json({ error: 'Please sign in to check your account against verified Discord records.' });
+      }
+
       if (!email && !discordId) {
-        return res.status(400).json({ error: 'Please provide an email address or Discord ID to check.' });
+        return res.status(400).json({ error: 'Link a Discord account or add an email to your account to use instant verification.' });
       }
 
       const match = await checkAndAutoVerifyFromDiscord({ email, adminId, discordId });
@@ -550,21 +571,28 @@ export function registerAuthRoutes(app: express.Express, context: any) {
         }
       }
 
-      // 1. Auto-verify check: If email matches an already verified Discord user, approve instantly!
+      // 1. Auto-verify check (signed-in accounts only, using the account's own email / linked Discord ID)
       const candidateEmail = (email || '').trim().toLowerCase();
-      if (candidateEmail || userId) {
+      const accountEmail = String(adminUser?.email || '').trim().toLowerCase();
+      const accountDiscordId = adminUser?.discordId || '';
+      const requestedUserId = String(userId || '').trim();
+      const isOwnAccountRequest = !requestedUserId
+        || requestedUserId === accountDiscordId
+        || requestedUserId === adminUser?._id?.toString()
+        || requestedUserId === adminUser?.username;
+      if (adminUser && isOwnAccountRequest && (accountEmail || accountDiscordId)) {
         const autoMatch = await checkAndAutoVerifyFromDiscord({
-          email: candidateEmail || undefined,
-          adminId: adminUser?._id,
-          discordId: userId
+          email: accountEmail || undefined,
+          adminId: adminUser._id,
+          discordId: accountDiscordId || undefined
         });
 
         if (autoMatch) {
           const matchedDob = autoMatch.dob || (dob ? new Date(dob) : new Date('2000-01-01'));
           const request = new VerificationRequest({
-            userId: String(userId || autoMatch.discordId || 'web').trim(),
-            username: username || adminUser?.username || '',
-            email: candidateEmail || autoMatch.email || '',
+            userId: String(accountDiscordId || autoMatch.discordId || adminUser._id.toString()).trim(),
+            username: adminUser.displayName || adminUser.username || '',
+            email: accountEmail || autoMatch.email || '',
             source: source || 'web',
             idPhoto: idPhoto || 'auto-verified-discord-match',
             facePhoto: facePhoto || 'auto-verified-discord-match',
@@ -820,21 +848,20 @@ export function registerAuthRoutes(app: express.Express, context: any) {
     res.json({ success: true, config: updatedConfig, discordSync: discordSyncResult });
   });
 
-  app.all(['/api/admin/config/test-email', '/api/admin/test-email'], optionalAuth, async (req: any, res) => {
+  app.all(['/api/admin/config/test-email', '/api/admin/test-email'], authenticateToken, isAdmin, async (req: any, res) => {
     try {
-      const isAdminUser = req.user && req.user.role === 'admin';
       const sysConfig: any = await SystemConfig.findOne({ id: 'main' }).lean().catch(() => null);
 
       const body = req.method === 'POST' ? (req.body || {}) : {};
       const queryRecipient = String(req.query?.to || req.query?.email || req.query?.recipientEmail || '').trim();
       const targetRecipient = String(
-        (isAdminUser ? (body.recipientEmail || queryRecipient) : '') ||
+        body.recipientEmail || queryRecipient ||
         sysConfig?.notificationEmail ||
         sysConfig?.smtpUser ||
         ''
       ).trim();
 
-      const overrideSettings = isAdminUser && req.method === 'POST'
+      const overrideSettings = req.method === 'POST'
         ? {
             smtpHost: body.smtpHost,
             smtpPort: body.smtpPort,
