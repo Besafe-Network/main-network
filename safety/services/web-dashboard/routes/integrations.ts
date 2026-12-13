@@ -13,7 +13,7 @@ import axios from 'axios';
 import { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerStatus, StreamType, NoSubscriberBehavior, getVoiceConnection, VoiceConnectionStatus, entersState } from '@discordjs/voice';
 import * as EmailTemplates from '../../../emailService';
 import geoip from 'geoip-lite';
-import { sendEnterpriseAgeVerifyCallback } from '../enterprise-utils';
+import { sendEnterpriseAgeVerifyCallback, getWebhookUrlError } from '../enterprise-utils';
 import { restoreGuildBackup } from '../backup-restore';
 
 export function registerIntegrationsRoutes(app: express.Express, context: any) {
@@ -706,8 +706,9 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
       const cleanEmail = String(developerEmail).trim().toLowerCase();
       const cleanUrl = String(webhookUrl).trim();
-      if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) {
-        return res.status(400).json({ error: 'webhookUrl must be a valid http or https URL' });
+      const webhookUrlError = getWebhookUrlError(cleanUrl);
+      if (webhookUrlError) {
+        return res.status(400).json({ error: webhookUrlError });
       }
 
       const randomHex = cryptoNode.randomBytes(16).toString('hex');
@@ -748,8 +749,9 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       if (name) updateData.name = String(name).trim();
       if (webhookUrl) {
         const cleanUrl = String(webhookUrl).trim();
-        if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) {
-          return res.status(400).json({ error: 'webhookUrl must be a valid http or https URL' });
+        const webhookUrlError = getWebhookUrlError(cleanUrl);
+        if (webhookUrlError) {
+          return res.status(400).json({ error: webhookUrlError });
         }
         updateData.webhookUrl = cleanUrl;
       }
