@@ -881,6 +881,9 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       if (!banlist) {
         return res.status(404).json({ error: 'Custom banlist not found' });
       }
+      if (!(await tokenUserCanManageBanlist(req, banlist))) {
+        return res.status(403).json({ error: 'Permission denied' });
+      }
 
       const normalizedTargetId = targetId.trim();
 
@@ -953,6 +956,9 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       if (!banlist) {
         return res.status(404).json({ error: 'Custom banlist not found' });
       }
+      if (!(await tokenUserCanManageBanlist(req, banlist))) {
+        return res.status(403).json({ error: 'Permission denied' });
+      }
 
       const initialLength = banlist.entries.length;
       const removedEntries = banlist.entries.filter(e => e._id.toString() === targetId || e.targetId.toLowerCase() === targetId.toLowerCase());
@@ -1024,11 +1030,36 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
+  // JWT callers may only manage guilds they own (admins: any). API key callers are approved partners.
+  const tokenUserCanManageGuild = async (req: any, guild: any): Promise<boolean> => {
+    if (!req.user) return true;
+    const adminUser = await Admin.findById(req.user.id).select('role discordId').lean();
+    if (!adminUser) return false;
+    if (adminUser.role === 'admin') return true;
+    return Boolean(guild && adminUser.discordId && guild.ownerId === adminUser.discordId);
+  };
+
+  const tokenUserCanManageBanlist = async (req: any, banlist: any): Promise<boolean> => {
+    if (!req.user) return true;
+    const adminUser = await Admin.findById(req.user.id).select('role').lean();
+    if (!adminUser) return false;
+    return adminUser.role === 'admin' || banlist.ownerId === String(req.user.id);
+  };
+
+  const toPublicGuildSettings = (settings: any) => {
+    const plain = typeof settings?.toObject === 'function' ? settings.toObject() : { ...(settings || {}) };
+    delete plain.customBotToken;
+    return plain;
+  };
+
   // --- Guild Node Management API Endpoints ---
   app.get('/api/v1/guilds/:guildId/settings', authenticateApiKeyOrToken, async (req: any, res) => {
     try {
       const { guildId } = req.params;
       let guild = await Guild.findOne({ id: guildId });
+      if (!(await tokenUserCanManageGuild(req, guild))) {
+        return res.status(403).json({ error: 'Permission denied' });
+      }
       if (!guild) {
         return res.json({
           guildId,
@@ -1048,7 +1079,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       res.json({
         guildId: guild.id,
         name: guild.name || `Discord Guild ${guild.id}`,
-        settings: guild.settings || {}
+        settings: toPublicGuildSettings(guild.settings)
       });
     } catch (e) {
       res.status(500).json({ error: 'Failed to fetch guild settings' });
@@ -1063,12 +1094,18 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       const { guildId } = req.params;
       const body = req.body || {};
       const { name, settings, ...directSettings } = body;
-      const newSettings = {
+      const newSettings: Record<string, any> = {
         ...directSettings,
         ...(typeof settings === 'object' && settings !== null ? settings : {})
       };
+      for (const key of Object.keys(newSettings)) {
+        if (key.startsWith('customBot')) delete newSettings[key];
+      }
 
       let guild = await Guild.findOne({ id: guildId });
+      if (!(await tokenUserCanManageGuild(req, guild))) {
+        return res.status(403).json({ error: 'Permission denied' });
+      }
       if (!guild) {
         guild = new Guild({
           id: guildId,
@@ -1091,7 +1128,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         guildId: guild.id,
         name: guild.name || `Discord Guild ${guild.id}`,
         message: 'Guild node configuration updated successfully.',
-        settings: guild.settings
+        settings: toPublicGuildSettings(guild.settings)
       });
     } catch (e) {
       res.status(500).json({ error: 'Failed to update guild settings' });
@@ -1102,6 +1139,9 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     try {
       const { guildId } = req.params;
       let guild = await Guild.findOne({ id: guildId });
+      if (!(await tokenUserCanManageGuild(req, guild))) {
+        return res.status(403).json({ error: 'Permission denied' });
+      }
       const bannedCount = await User.countDocuments({ isBanned: true });
 
       res.json({
