@@ -820,21 +820,20 @@ export function registerAuthRoutes(app: express.Express, context: any) {
     res.json({ success: true, config: updatedConfig, discordSync: discordSyncResult });
   });
 
-  app.all(['/api/admin/config/test-email', '/api/admin/test-email'], optionalAuth, async (req: any, res) => {
+  app.all(['/api/admin/config/test-email', '/api/admin/test-email'], authenticateToken, isAdmin, async (req: any, res) => {
     try {
-      const isAdminUser = req.user && req.user.role === 'admin';
       const sysConfig: any = await SystemConfig.findOne({ id: 'main' }).lean().catch(() => null);
 
       const body = req.method === 'POST' ? (req.body || {}) : {};
       const queryRecipient = String(req.query?.to || req.query?.email || req.query?.recipientEmail || '').trim();
       const targetRecipient = String(
-        (isAdminUser ? (body.recipientEmail || queryRecipient) : '') ||
+        body.recipientEmail || queryRecipient ||
         sysConfig?.notificationEmail ||
         sysConfig?.smtpUser ||
         ''
       ).trim();
 
-      const overrideSettings = isAdminUser && req.method === 'POST'
+      const overrideSettings = req.method === 'POST'
         ? {
             smtpHost: body.smtpHost,
             smtpPort: body.smtpPort,
