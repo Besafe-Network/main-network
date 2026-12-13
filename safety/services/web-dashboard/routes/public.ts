@@ -1,4 +1,5 @@
 import express from 'express';
+import { escapeRegex } from '../../shared/models';
 import { findUserByQuery as sharedFindUserByQuery } from '../user-lookup';
 import { serviceClient } from '../service-client';
 import path from 'path';
@@ -389,7 +390,7 @@ const findUserByQuery = sharedFindUserByQuery;
       const q = (req.params.query || '').trim();
       if (!q) return res.json({ count: 0, results: [] });
 
-      const regex = new RegExp(q, 'i');
+      const regex = new RegExp(escapeRegex(q), 'i');
       const users = await User.find({
         $or: [
           { id: q },

@@ -1,4 +1,4 @@
-import { BanCase, Report, User, extractVRChatUserId } from '../shared/models';
+import { BanCase, Report, User, escapeRegex, extractVRChatUserId } from '../shared/models';
 
 export async function findUserByQuery(query: string) {
   const rawTrimmed = (query || '').trim();
@@ -11,9 +11,9 @@ export async function findUserByQuery(query: string) {
       { caseNumber: targetQuery.toUpperCase() },
       { caseNumber: targetQuery },
       { 'discordAccounts.discordId': targetQuery },
-      { 'discordAccounts.username': new RegExp(`^${targetQuery}$`, 'i') },
+      { 'discordAccounts.username': new RegExp(`^${escapeRegex(targetQuery)}$`, 'i') },
       { 'vrchatAccounts.vrchatUserId': targetQuery },
-      { 'vrchatAccounts.vrchatUsername': new RegExp(`^${targetQuery}$`, 'i') },
+      { 'vrchatAccounts.vrchatUsername': new RegExp(`^${escapeRegex(targetQuery)}$`, 'i') },
     ],
   }).lean();
 
@@ -22,7 +22,7 @@ export async function findUserByQuery(query: string) {
       { id: targetQuery },
       { vrchatUserId: targetQuery },
       { 'vrchatAlts.vrchatUserId': targetQuery },
-      { vrchatUsername: new RegExp(`^${targetQuery}$`, 'i') },
+      { vrchatUsername: new RegExp(`^${escapeRegex(targetQuery)}$`, 'i') },
     ],
   });
 
@@ -57,7 +57,7 @@ export async function findUserByQuery(query: string) {
     const report = await Report.findOne({
       $or: [
         { vrchatAccount: targetQuery },
-        { vrchatAccount: new RegExp(targetQuery, 'i') },
+        { vrchatAccount: new RegExp(escapeRegex(targetQuery), 'i') },
       ],
     }).lean();
     if (report?.targetUserId) user = await User.findOne({ id: report.targetUserId });

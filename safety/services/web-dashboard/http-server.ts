@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { workerSocketHub } from '../shared/worker-transport';
+import { escapeRegex } from '../shared/models';
 import { registerAuthRoutes } from './routes/auth';
 import { registerDirectoryRoutes } from './routes/directory';
 import { registerIntegrationsRoutes } from './routes/integrations';
@@ -84,10 +85,10 @@ export async function startDashboardHttpServer(app: express.Express, context: an
         if (!user && !banCase) {
           banCase = await BanCase.findOne({
             $or: [
-              { caseNumber: new RegExp(`^${targetId}$`, 'i') },
+              { caseNumber: new RegExp(`^${escapeRegex(String(targetId))}$`, 'i') },
               { 'discordAccounts.discordId': targetId },
-              { 'discordAccounts.username': new RegExp(`^${targetId}$`, 'i') },
-              { title: new RegExp(String(targetId), 'i') },
+              { 'discordAccounts.username': new RegExp(`^${escapeRegex(String(targetId))}$`, 'i') },
+              { title: new RegExp(escapeRegex(String(targetId)), 'i') },
             ],
           }).catch(() => null);
         }
@@ -95,8 +96,8 @@ export async function startDashboardHttpServer(app: express.Express, context: an
           user = await User.findOne({
             $or: [
               { id: targetId },
-              { username: new RegExp(`^${targetId}$`, 'i') },
-              { displayName: new RegExp(`^${targetId}$`, 'i') },
+              { username: new RegExp(`^${escapeRegex(String(targetId))}$`, 'i') },
+              { displayName: new RegExp(`^${escapeRegex(String(targetId))}$`, 'i') },
             ],
           }).catch(() => null);
         }
