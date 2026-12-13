@@ -1620,9 +1620,9 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
-      let backup = await ServerBackup.findById(backupId).catch(() => null);
+      let backup = await ServerBackup.findOne({ _id: backupId, guildId }).catch(() => null);
       if (!backup) {
-        backup = await ServerBackup.findOne({ id: backupId }).catch(() => null);
+        backup = await ServerBackup.findOne({ id: backupId, guildId }).catch(() => null);
       }
       if (!backup) return res.status(404).json({ error: 'Backup snapshot not found' });
 
@@ -1661,13 +1661,10 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
       let deleted = null;
       if (mongoose.Types.ObjectId.isValid(backupId)) {
-        deleted = await ServerBackup.findOneAndDelete({ _id: backupId }).catch(() => null);
+        deleted = await ServerBackup.findOneAndDelete({ _id: backupId, guildId }).catch(() => null);
       }
       if (!deleted) {
-        deleted = await ServerBackup.findOneAndDelete({ id: backupId }).catch(() => null);
-      }
-      if (!deleted) {
-        deleted = await ServerBackup.findByIdAndDelete(backupId).catch(() => null);
+        deleted = await ServerBackup.findOneAndDelete({ id: backupId, guildId }).catch(() => null);
       }
 
       if (!deleted) {
@@ -1700,9 +1697,9 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
-      let backup = await ServerBackup.findById(backupId).catch(() => null);
+      let backup = await ServerBackup.findOne({ _id: backupId, guildId }).catch(() => null);
       if (!backup) {
-        backup = await ServerBackup.findOne({ id: backupId }).catch(() => null);
+        backup = await ServerBackup.findOne({ id: backupId, guildId }).catch(() => null);
       }
       if (!backup) return res.status(404).json({ error: 'Backup not found' });
 
