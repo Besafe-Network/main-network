@@ -25,6 +25,7 @@ interface AppealData {
 export default function AppealReply() {
   const [searchParams] = useSearchParams();
   const routeParams = useParams();
+  const accessToken = searchParams.get('token') || '';
   
   // Support both /appeal-reply?id=XXX and /appeal-reply/:id
   const [ticketId, setTicketId] = useState<string>(
@@ -71,10 +72,10 @@ export default function AppealReply() {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch(`/api/appeal/${idToFetch.trim()}/public`);
+      const res = await fetch(`/api/appeal/${idToFetch.trim()}/public?token=${encodeURIComponent(accessToken)}`);
       if (!res.ok) {
         if (res.status === 404) {
-          throw new Error('Appeal record not found. Please verify your Appeal Ticket ID.');
+          throw new Error('Appeal record not found. Open the link from your email or confirmation page to access this ticket.');
         }
         throw new Error('Failed to retrieve appeal data.');
       }
@@ -119,6 +120,7 @@ export default function AppealReply() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          token: accessToken,
           content: replyContent.trim(),
           attachments: replyAttachments
         })

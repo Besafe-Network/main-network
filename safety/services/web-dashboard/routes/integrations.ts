@@ -405,7 +405,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
       await notifyAdmins('New Report (API)', `A new report has been submitted via API for user ${targetUserId} by ${req.apiKey.botName}.\nReason: ${reason}`);
 
-      res.json({ success: true, reportId: report._id });
+      res.json({ success: true, reportId: report._id, accessToken: (report as any).accessToken });
     } catch (e) {
       res.status(500).json({ error: 'Internal server error' });
     }
@@ -423,7 +423,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
       await notifyAdmins('New Ban Appeal (API)', `A new appeal has been submitted via API for user ${userId} by ${req.apiKey.botName}.\nReason: ${reason}`);
 
-      res.json({ success: true, appealId: appeal._id });
+      res.json({ success: true, appealId: appeal._id, accessToken: (appeal as any).accessToken });
     } catch (e) {
       res.status(500).json({ error: 'Internal server error' });
     }

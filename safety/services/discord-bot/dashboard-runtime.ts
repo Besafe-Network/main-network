@@ -3451,6 +3451,12 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
         }
 
         embed.addFields({
+          name: '💬 Track & Reply',
+          value: `[**Open your report ticket**](${baseUrl}/report-reply?id=${report._id}&token=${(report as any).accessToken})`,
+          inline: false
+        });
+
+        embed.addFields({
           name: '📸 Screenshot File Uploads',
           value: `Need to upload screenshot images? [**Click here to attach screenshots on the Web Portal**](${webUploadUrl})`,
           inline: false
