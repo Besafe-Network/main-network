@@ -1511,6 +1511,10 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       const guild = await Guild.findOne({ id: guildId });
       if (!guild) return res.status(404).json({ error: 'Guild not found' });
 
+      if (adminUser.role !== 'admin' && guild.ownerId !== adminUser.discordId) {
+        return res.status(403).json({ error: 'Permission denied' });
+      }
+
       let discordGuild;
       try {
         discordGuild = await serviceClient.fetchDiscordGuildData(guildId);
@@ -1549,9 +1553,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
   const canManageGuildBackup = (adminUser: any, guild: any) => {
     if (!adminUser) return false;
     if (adminUser.role === 'admin' || adminUser.role === 'moderator') return true;
-    if (!guild || !guild.ownerId) return true;
-    if (adminUser.discordId && guild.ownerId === adminUser.discordId) return true;
-    return true; // Authenticated dashboard user managing server
+    return Boolean(guild?.ownerId && adminUser.discordId && guild.ownerId === adminUser.discordId);
   };
 
   app.get('/api/user/guilds/:guildId/backups', authenticateToken, async (req: any, res) => {
@@ -1561,7 +1563,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       if (!adminUser) return res.status(404).json({ error: 'User not found' });
 
       const guild = await Guild.findOne({ id: guildId });
-      if (guild && !canManageGuildBackup(adminUser, guild)) {
+      if (!canManageGuildBackup(adminUser, guild)) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
@@ -1581,7 +1583,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       if (!adminUser) return res.status(404).json({ error: 'User not found' });
 
       const guild = await Guild.findOne({ id: guildId });
-      if (guild && !canManageGuildBackup(adminUser, guild)) {
+      if (!canManageGuildBackup(adminUser, guild)) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
@@ -1614,7 +1616,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       if (!adminUser) return res.status(404).json({ error: 'User not found' });
 
       const guild = await Guild.findOne({ id: guildId });
-      if (guild && !canManageGuildBackup(adminUser, guild)) {
+      if (!canManageGuildBackup(adminUser, guild)) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
@@ -1653,7 +1655,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       if (!adminUser) return res.status(404).json({ error: 'User not found' });
 
       const guild = await Guild.findOne({ id: guildId });
-      if (guild && !canManageGuildBackup(adminUser, guild)) {
+      if (!canManageGuildBackup(adminUser, guild)) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
@@ -1694,7 +1696,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       if (!adminUser) return res.status(404).json({ error: 'User not found' });
 
       const guild = await Guild.findOne({ id: guildId });
-      if (guild && !canManageGuildBackup(adminUser, guild)) {
+      if (!canManageGuildBackup(adminUser, guild)) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
@@ -1721,7 +1723,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       if (!adminUser) return res.status(404).json({ error: 'User not found' });
 
       const guild = await Guild.findOne({ id: guildId });
-      if (guild && !canManageGuildBackup(adminUser, guild)) {
+      if (!canManageGuildBackup(adminUser, guild)) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 

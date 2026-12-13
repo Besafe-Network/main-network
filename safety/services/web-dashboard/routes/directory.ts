@@ -1059,8 +1059,9 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
       }
 
       // Check permission: owner of the guild or BeSafe Admin
-      const isOwner = guild.ownerId === req.user?.id || guild.ownerId === req.user?.username;
-      const userIsAdmin = req.user?.role === 'admin' || req.user?.role === 'moderator';
+      const adminUser: any = await Admin.findById(req.user?.id).select('role discordId').lean();
+      const isOwner = Boolean(adminUser?.discordId && guild.ownerId === adminUser.discordId);
+      const userIsAdmin = adminUser?.role === 'admin' || adminUser?.role === 'moderator';
 
       if (!isOwner && !userIsAdmin) {
         return res.status(403).json({ error: 'Only the server owner or an administrator can toggle this listing' });
