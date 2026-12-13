@@ -146,6 +146,14 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     });
   };
 
+  // Self-service enterprise endpoint keys only grant read/age-verify access; privileged partner routes need a staff-issued ApiKey.
+  const authenticatePartnerApiKey = (req: any, res: any, next: any) => authenticateApiKey(req, res, () => {
+    if (req.enterpriseEndpoint) {
+      return res.status(403).json({ error: 'Enterprise API keys cannot use partner bot endpoints. Use a staff-issued partner API key.' });
+    }
+    next();
+  });
+
   const authenticateApiKeyOrToken = async (req: any, res: any, next: any) => {
     const apiKey = extractApiKeyFromRequest(req);
     if (apiKey) {
@@ -160,17 +168,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         return next();
       }
 
-      const entDoc = await EnterpriseEndpoint.findOne({ apiKey });
-      if (entDoc) {
-        if (!entDoc.isActive) {
-          return res.status(403).json({ error: 'Enterprise API key is currently inactive or paused.' });
-        }
-        req.enterpriseEndpoint = entDoc;
-        req.apiKey = { key: entDoc.apiKey, botName: entDoc.name, botId: entDoc._id.toString(), ownerEmail: entDoc.developerEmail };
-        return next();
-      }
-
-      return res.status(403).json({ error: 'Invalid API key. An active registered API key is required.' });
+      return res.status(403).json({ error: 'Invalid API key. An active staff-issued partner API key is required.' });
     }
 
     const authHeader = req.headers['authorization'];
@@ -221,7 +219,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
   });
 
   // --- Partner Bot API (Protected by x-api-key) ---
-  app.post('/api/v1/private/verify', authenticateApiKey, async (req: any, res) => {
+  app.post('/api/v1/private/verify', authenticatePartnerApiKey, async (req: any, res) => {
     try {
       const { userId, idPhoto, facePhoto, dob } = req.body;
       if (!userId || !idPhoto || !facePhoto || !dob) {
@@ -248,7 +246,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
-  app.post('/api/v1/private/ban', authenticateApiKey, async (req: any, res) => {
+  app.post('/api/v1/private/ban', authenticatePartnerApiKey, async (req: any, res) => {
     try {
       const { userId, reason, vrchatUserId, evidence } = req.body;
       if (!userId || !reason) {
@@ -300,7 +298,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
-  app.post('/api/v1/private/unban', authenticateApiKey, async (req: any, res) => {
+  app.post('/api/v1/private/unban', authenticatePartnerApiKey, async (req: any, res) => {
     try {
       const { userId, reason } = req.body;
       if (!userId) {
@@ -328,7 +326,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
-  app.post(['/api/v1/private/rep-adjust', '/api/v1/private/reputation'], authenticateApiKey, async (req: any, res) => {
+  app.post(['/api/v1/private/rep-adjust', '/api/v1/private/reputation'], authenticatePartnerApiKey, async (req: any, res) => {
     try {
       const { userId, delta, reason, raterId, rating } = req.body;
       if (!userId) {
@@ -386,7 +384,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
-  app.post('/api/v1/private/report', authenticateApiKey, async (req: any, res) => {
+  app.post('/api/v1/private/report', authenticatePartnerApiKey, async (req: any, res) => {
     try {
       const { targetUserId, reporterUserId, reason, evidence } = req.body;
       if (!targetUserId || !reason) {
@@ -411,7 +409,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
-  app.post('/api/v1/private/appeal', authenticateApiKey, async (req: any, res) => {
+  app.post('/api/v1/private/appeal', authenticatePartnerApiKey, async (req: any, res) => {
     try {
       const { userId, email, reason } = req.body;
       if (!userId || !email || !reason) {
