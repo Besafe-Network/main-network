@@ -559,7 +559,12 @@ export function registerAuthRoutes(app: express.Express, context: any) {
       const candidateEmail = (email || '').trim().toLowerCase();
       const accountEmail = String(adminUser?.email || '').trim().toLowerCase();
       const accountDiscordId = adminUser?.discordId || '';
-      if (adminUser && (accountEmail || accountDiscordId)) {
+      const requestedUserId = String(userId || '').trim();
+      const isOwnAccountRequest = !requestedUserId
+        || requestedUserId === accountDiscordId
+        || requestedUserId === adminUser?._id?.toString()
+        || requestedUserId === adminUser?.username;
+      if (adminUser && isOwnAccountRequest && (accountEmail || accountDiscordId)) {
         const autoMatch = await checkAndAutoVerifyFromDiscord({
           email: accountEmail || undefined,
           adminId: adminUser._id,
