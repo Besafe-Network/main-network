@@ -647,31 +647,41 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
   });
 
   // --- Developer Portal Management Endpoints ---
-  app.get('/api/v1/enterprise/endpoints', async (req: any, res: any) => {
+  // Signed-in users manage endpoints registered to their account email; admins/moderators manage all.
+  const resolveEnterpriseOwner = async (req: any, res: any, next: any) => {
     try {
-      const email = req.query?.email ? String(req.query.email).trim().toLowerCase() : null;
-      const apiKey = req.query?.apiKey || req.headers['x-api-key'];
+      const adminUser: any = await Admin.findById(req.user?.id).select('role email').lean();
+      if (!adminUser) return res.status(401).json({ error: 'Please sign in to manage enterprise endpoints.' });
+      req.enterpriseOwner = {
+        isStaff: adminUser.role === 'admin' || adminUser.role === 'moderator',
+        email: String(adminUser.email || '').trim().toLowerCase(),
+      };
+      next();
+    } catch (e) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  };
 
-      // If token provided and user is admin/mod, allow seeing all
-      const authHeader = req.headers['authorization'];
-      const token = authHeader && authHeader.split(' ')[1];
-      let isAdminUser = false;
-      if (token) {
-        try {
-          const decoded: any = jwt.verify(token, process.env.JWT_SECRET || 'secret');
-          if (decoded && (decoded.role === 'admin' || decoded.role === 'moderator')) {
-            isAdminUser = true;
-          }
-        } catch (_) {}
-      }
+  const findOwnedEnterpriseEndpoint = async (req: any) => {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return null;
+    const endpoint = await EnterpriseEndpoint.findById(req.params.id);
+    if (!endpoint) return null;
+    const { isStaff, email } = req.enterpriseOwner;
+    if (isStaff || (email && endpoint.developerEmail === email)) return endpoint;
+    return null;
+  };
 
-      let query: any = {};
-      if (!isAdminUser) {
-        if (apiKey) {
-          query.apiKey = apiKey;
-        } else if (email) {
-          query.developerEmail = email;
-        }
+  app.get('/api/v1/enterprise/endpoints', authenticateToken, resolveEnterpriseOwner, async (req: any, res: any) => {
+    try {
+      const { isStaff, email } = req.enterpriseOwner;
+      const requestedEmail = req.query?.email ? String(req.query.email).trim().toLowerCase() : '';
+
+      let query: any;
+      if (isStaff) {
+        query = requestedEmail ? { developerEmail: requestedEmail } : {};
+      } else {
+        if (!email) return res.json([]);
+        query = { developerEmail: email };
       }
 
       const endpoints = await EnterpriseEndpoint.find(query).sort({ createdAt: -1 });
@@ -681,9 +691,14 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
-  app.post('/api/v1/enterprise/endpoints', async (req: any, res: any) => {
+  app.post('/api/v1/enterprise/endpoints', authenticateToken, resolveEnterpriseOwner, async (req: any, res: any) => {
     try {
-      const { name, webhookUrl, developerEmail, description, secretKey } = req.body;
+      const { name, webhookUrl, description, secretKey } = req.body;
+      const { isStaff, email } = req.enterpriseOwner;
+      const developerEmail = isStaff ? (req.body.developerEmail || email) : email;
+      if (!isStaff && !email) {
+        return res.status(400).json({ error: 'Add an email address to your account before registering an enterprise endpoint.' });
+      }
       if (!name || !webhookUrl || !developerEmail) {
         return res.status(400).json({ error: 'name, webhookUrl, and developerEmail are required' });
       }
@@ -722,18 +737,27 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
-  app.put('/api/v1/enterprise/endpoints/:id', async (req: any, res: any) => {
+  app.put('/api/v1/enterprise/endpoints/:id', authenticateToken, resolveEnterpriseOwner, async (req: any, res: any) => {
     try {
+      const owned = await findOwnedEnterpriseEndpoint(req);
+      if (!owned) return res.status(404).json({ error: 'Endpoint not found' });
+
       const { name, webhookUrl, developerEmail, description, secretKey, isActive } = req.body;
       const updateData: any = { updatedAt: new Date() };
       if (name) updateData.name = String(name).trim();
-      if (webhookUrl) updateData.webhookUrl = String(webhookUrl).trim();
-      if (developerEmail) updateData.developerEmail = String(developerEmail).trim().toLowerCase();
+      if (webhookUrl) {
+        const cleanUrl = String(webhookUrl).trim();
+        if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) {
+          return res.status(400).json({ error: 'webhookUrl must be a valid http or https URL' });
+        }
+        updateData.webhookUrl = cleanUrl;
+      }
+      if (developerEmail && req.enterpriseOwner.isStaff) updateData.developerEmail = String(developerEmail).trim().toLowerCase();
       if (description !== undefined) updateData.description = String(description).trim();
       if (secretKey !== undefined) updateData.secretKey = String(secretKey).trim();
       if (isActive !== undefined) updateData.isActive = Boolean(isActive);
 
-      const endpoint = await EnterpriseEndpoint.findByIdAndUpdate(req.params.id, { $set: updateData }, { new: true });
+      const endpoint = await EnterpriseEndpoint.findByIdAndUpdate(owned._id, { $set: updateData }, { new: true });
       if (!endpoint) return res.status(404).json({ error: 'Endpoint not found' });
       res.json({ success: true, endpoint });
     } catch (e: any) {
@@ -741,10 +765,11 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
-  app.delete('/api/v1/enterprise/endpoints/:id', async (req: any, res: any) => {
+  app.delete('/api/v1/enterprise/endpoints/:id', authenticateToken, resolveEnterpriseOwner, async (req: any, res: any) => {
     try {
-      const endpoint = await EnterpriseEndpoint.findByIdAndDelete(req.params.id);
-      if (!endpoint) return res.status(404).json({ error: 'Endpoint not found' });
+      const owned = await findOwnedEnterpriseEndpoint(req);
+      if (!owned) return res.status(404).json({ error: 'Endpoint not found' });
+      await EnterpriseEndpoint.deleteOne({ _id: owned._id });
       res.json({ success: true, message: 'Endpoint removed' });
     } catch (e: any) {
       res.status(500).json({ error: 'Failed to delete enterprise endpoint' });
@@ -752,9 +777,9 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
   });
 
   // Webhook Test Ping
-  app.post('/api/v1/enterprise/endpoints/:id/test', async (req: any, res: any) => {
+  app.post('/api/v1/enterprise/endpoints/:id/test', authenticateToken, resolveEnterpriseOwner, async (req: any, res: any) => {
     try {
-      const endpoint = await EnterpriseEndpoint.findById(req.params.id);
+      const endpoint = await findOwnedEnterpriseEndpoint(req);
       if (!endpoint) return res.status(404).json({ error: 'Endpoint not found' });
 
       const testPayload = {
@@ -806,9 +831,11 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
   });
 
   // Delivery logs
-  app.get('/api/v1/enterprise/endpoints/:id/logs', async (req: any, res: any) => {
+  app.get('/api/v1/enterprise/endpoints/:id/logs', authenticateToken, resolveEnterpriseOwner, async (req: any, res: any) => {
     try {
-      const logs = await EnterpriseVerificationLog.find({ endpointId: req.params.id })
+      const endpoint = await findOwnedEnterpriseEndpoint(req);
+      if (!endpoint) return res.status(404).json({ error: 'Endpoint not found' });
+      const logs = await EnterpriseVerificationLog.find({ endpointId: endpoint._id.toString() })
         .sort({ timestamp: -1 })
         .limit(50);
       res.json(logs);
