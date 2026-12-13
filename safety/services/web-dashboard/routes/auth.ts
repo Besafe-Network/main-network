@@ -460,8 +460,21 @@ export function registerAuthRoutes(app: express.Express, context: any) {
     const count = await Admin.countDocuments({ role: 'admin' });
     if (count > 0) return res.status(403).json({ error: 'Setup already completed' });
 
+    const expectedSetupToken = process.env.ADMIN_SETUP_TOKEN || '';
+    if (!expectedSetupToken) {
+      return res.status(503).json({ error: 'Admin setup is disabled. Set ADMIN_SETUP_TOKEN on the server to create the first admin.', setupTokenRequired: true });
+    }
+    const provided = typeof req.body?.setupToken === 'string' ? req.body.setupToken : '';
+    const expectedBuf = Buffer.from(expectedSetupToken);
+    const providedBuf = Buffer.from(provided);
+    if (providedBuf.length !== expectedBuf.length || !cryptoNode.timingSafeEqual(providedBuf, expectedBuf)) {
+      return res.status(401).json({ error: 'Invalid setup token', setupTokenRequired: true });
+    }
+
     const { username, password } = req.body;
-    if (!username || !password) return res.status(400).json({ error: 'Username and password required' });
+    if (typeof username !== 'string' || !username || typeof password !== 'string' || !password) {
+      return res.status(400).json({ error: 'Username and password required' });
+    }
     
     const hashedPassword = await bcrypt.hash(password, 10);
     const newAdmin = new Admin({ 

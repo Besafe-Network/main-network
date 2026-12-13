@@ -367,6 +367,7 @@ export default function Dashboard() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [setupToken, setSetupToken] = useState('');
   const [adminName, setAdminName] = useState('');
   const [role, setRole] = useState('');
   const [discordId, setDiscordId] = useState('');
@@ -776,7 +777,7 @@ export default function Dashboard() {
       const res = await fetch('/api/auth/setup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password })
+        body: JSON.stringify({ username, password, setupToken })
       });
       if (res.ok) {
         setShowSetup(false);
@@ -2552,6 +2553,19 @@ export default function Dashboard() {
                 className="w-full bg-zinc-950 border border-zinc-800 text-white rounded-xl p-3.5 font-mono text-xs focus:outline-none focus:border-indigo-500 transition-all"
               />
             </div>
+
+            {showSetup && (
+              <div className="space-y-1.5">
+                <label className="font-mono text-[10px] uppercase font-bold text-zinc-400">Setup Token</label>
+                <input
+                  type="password"
+                  value={setupToken}
+                  onChange={(e) => setSetupToken(e.target.value)}
+                  placeholder="ADMIN_SETUP_TOKEN from the server environment"
+                  className="w-full bg-zinc-950 border border-zinc-800 text-white rounded-xl p-3.5 font-mono text-xs focus:outline-none focus:border-indigo-500 transition-all"
+                />
+              </div>
+            )}
 
             <button
               type="submit"
