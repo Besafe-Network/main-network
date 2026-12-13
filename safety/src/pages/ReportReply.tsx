@@ -28,6 +28,7 @@ interface ReportData {
 export default function ReportReply() {
   const [searchParams] = useSearchParams();
   const routeParams = useParams();
+  const accessToken = searchParams.get('token') || '';
   
   // Support both /report-reply?id=XXX and /report-reply/:id
   const [ticketId, setTicketId] = useState<string>(
@@ -74,10 +75,10 @@ export default function ReportReply() {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch(`/api/report/${idToFetch.trim()}/public`);
+      const res = await fetch(`/api/report/${idToFetch.trim()}/public?token=${encodeURIComponent(accessToken)}`);
       if (!res.ok) {
         if (res.status === 404) {
-          throw new Error('Report case record not found. Please verify your Case Ticket ID.');
+          throw new Error('Report case record not found. Open the link from your email or Discord message to access this ticket.');
         }
         throw new Error('Failed to retrieve report case data.');
       }
@@ -122,6 +123,7 @@ export default function ReportReply() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          token: accessToken,
           content: replyContent.trim(),
           attachments: replyAttachments
         })

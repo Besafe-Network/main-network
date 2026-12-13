@@ -123,6 +123,14 @@ async function startServer() {
     return;
   }
 
+  if (!process.env.JWT_SECRET) {
+    if (process.env.NODE_ENV === 'production') {
+      console.error('[Security] JWT_SECRET must be set in production. Refusing to start with the insecure default.');
+      process.exit(1);
+    }
+    console.warn('[Security] JWT_SECRET is not set; using an insecure development default.');
+  }
+
   const app = express();
   // Determine port: prioritize CLI args (--port <number>), DEFAULT_APP_PORT, or fallback to 3000
   // Note: Ignore PORT=8080 because port 8080 is reserved for Nginx ingress proxy in this environment

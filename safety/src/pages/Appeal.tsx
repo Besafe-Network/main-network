@@ -12,6 +12,7 @@ export default function Appeal() {
   const [urlInput, setUrlInput] = useState('');
   const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [appealId, setAppealId] = useState('');
+  const [appealToken, setAppealToken] = useState('');
 
   useEffect(() => {
     const paramUserId = searchParams.get('userId') || searchParams.get('discordId') || searchParams.get('caseNumber');
@@ -61,6 +62,7 @@ export default function Appeal() {
       const data = await res.json();
       if (data.success) {
         setAppealId(data.appealId);
+        setAppealToken(data.accessToken || '');
         setStatus('success');
       } else {
         setStatus('error');
@@ -90,7 +92,7 @@ export default function Appeal() {
         </div>
         <div className="pt-2">
           <a
-            href={`/appeal-reply?id=${appealId}`}
+            href={`/appeal-reply?id=${appealId}${appealToken ? `&token=${appealToken}` : ''}`}
             className="inline-block bg-[#141414] text-white px-6 py-3 font-mono text-xs font-bold uppercase tracking-widest hover:opacity-80 transition-opacity"
           >
             Track & Reply To Appeal

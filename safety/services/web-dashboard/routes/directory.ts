@@ -1,4 +1,5 @@
 import express from 'express';
+import { toHttpUrlOrEmpty } from '../../shared/models';
 import { serviceClient } from '../service-client';
 import path from 'path';
 import fs from 'fs';
@@ -747,11 +748,8 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
   });
 
   // Admin API: Create or update a country rule
-  app.post('/api/admin/geo-rules', optionalAuth, async (req: any, res: any) => {
+  app.post('/api/admin/geo-rules', authenticateToken, isModOrAdmin, async (req: any, res: any) => {
     try {
-      if (req.user && req.user.role !== 'admin' && req.user.role !== 'moderator') {
-        return res.status(403).json({ error: 'Moderator or Admin access required' });
-      }
 
       let { countryCode, countryName, defaultLocale, minAgeSocial, idVerificationRequired, regulatoryFramework, notes } = req.body;
       if (!countryCode || typeof countryCode !== 'string') {
@@ -822,11 +820,8 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
   });
 
   // Admin API: Reset a specific country rule back to default
-  app.delete('/api/admin/geo-rules/:countryCode', optionalAuth, async (req: any, res: any) => {
+  app.delete('/api/admin/geo-rules/:countryCode', authenticateToken, isModOrAdmin, async (req: any, res: any) => {
     try {
-      if (req.user && req.user.role !== 'admin' && req.user.role !== 'moderator') {
-        return res.status(403).json({ error: 'Moderator or Admin access required' });
-      }
 
       const code = String(req.params.countryCode).trim().toUpperCase();
       const defaultRule = DEFAULT_GEO_RULES.find(r => r.countryCode === code);
@@ -849,11 +844,8 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
   });
 
   // Admin API: Reset all country rules to system defaults
-  app.post('/api/admin/geo-rules/reset', optionalAuth, async (req: any, res: any) => {
+  app.post('/api/admin/geo-rules/reset', authenticateToken, isModOrAdmin, async (req: any, res: any) => {
     try {
-      if (req.user && req.user.role !== 'admin' && req.user.role !== 'moderator') {
-        return res.status(403).json({ error: 'Moderator or Admin access required' });
-      }
       await GeoRule.deleteMany({});
       await GeoRule.insertMany(DEFAULT_GEO_RULES.map(r => ({ ...r, isCustom: false })));
       ipGeoCache.clear();
@@ -1068,8 +1060,9 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
       }
 
       // Check permission: owner of the guild or BeSafe Admin
-      const isOwner = guild.ownerId === req.user?.id || guild.ownerId === req.user?.username;
-      const userIsAdmin = req.user?.role === 'admin' || req.user?.role === 'moderator';
+      const adminUser: any = await Admin.findById(req.user?.id).select('role discordId').lean();
+      const isOwner = Boolean(adminUser?.discordId && guild.ownerId === adminUser.discordId);
+      const userIsAdmin = adminUser?.role === 'admin' || adminUser?.role === 'moderator';
 
       if (!isOwner && !userIsAdmin) {
         return res.status(403).json({ error: 'Only the server owner or an administrator can toggle this listing' });
@@ -1086,13 +1079,13 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
         guild.publicListing.description = description.slice(0, 500);
       }
       if (typeof inviteUrl === 'string') {
-        guild.publicListing.inviteUrl = inviteUrl.trim();
+        guild.publicListing.inviteUrl = toHttpUrlOrEmpty(inviteUrl);
       }
       if (typeof category === 'string') {
         guild.publicListing.category = category.trim();
       }
       if (typeof iconUrl === 'string') {
-        guild.publicListing.iconUrl = iconUrl.trim();
+        guild.publicListing.iconUrl = toHttpUrlOrEmpty(iconUrl);
       }
       if (typeof memberCount === 'number') {
         guild.publicListing.memberCount = memberCount;
@@ -1142,7 +1135,7 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
         group.publicListing.description = description.slice(0, 500);
       }
       if (typeof joinUrl === 'string') {
-        group.publicListing.joinUrl = joinUrl.trim();
+        group.publicListing.joinUrl = toHttpUrlOrEmpty(joinUrl);
       }
       if (typeof category === 'string') {
         group.publicListing.category = category.trim();
@@ -1179,11 +1172,8 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
   });
 
   // Admin: Get all bots (including unlisted)
-  app.get('/api/admin/bots', optionalAuth, async (req: any, res: any) => {
+  app.get('/api/admin/bots', authenticateToken, isModOrAdmin, async (req: any, res: any) => {
     try {
-      if (req.user && req.user.role !== 'admin' && req.user.role !== 'moderator') {
-        return res.status(403).json({ error: 'Administrator access required' });
-      }
       const bots = await ApiBot.find().sort({ createdAt: -1 }).lean();
       return res.json({ success: true, count: bots.length, bots });
     } catch (e: any) {
@@ -1192,11 +1182,8 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
   });
 
   // Admin: Add API Bot (bots can only be added by admins)
-  app.post('/api/admin/bots', optionalAuth, async (req: any, res: any) => {
+  app.post('/api/admin/bots', authenticateToken, isAdmin, async (req: any, res: any) => {
     try {
-      if (req.user && req.user.role !== 'admin') {
-        return res.status(403).json({ error: 'Administrator access required. Only admins can register certified API partner bots.' });
-      }
 
       const { name, platform, description, avatarUrl, inviteUrl, websiteUrl, authorName, apiScopes, apiUsageDetails, serversCount, usersProtected, isVerified, isListed } = req.body;
 
@@ -1239,11 +1226,8 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
   });
 
   // Admin: Update API Bot
-  app.put('/api/admin/bots/:id', optionalAuth, async (req: any, res: any) => {
+  app.put('/api/admin/bots/:id', authenticateToken, isAdmin, async (req: any, res: any) => {
     try {
-      if (req.user && req.user.role !== 'admin') {
-        return res.status(403).json({ error: 'Administrator access required' });
-      }
       const bot = await ApiBot.findById(req.params.id);
       if (!bot) return res.status(404).json({ error: 'Bot not found' });
 
@@ -1263,11 +1247,8 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
   });
 
   // Admin: Delete API Bot
-  app.delete('/api/admin/bots/:id', optionalAuth, async (req: any, res: any) => {
+  app.delete('/api/admin/bots/:id', authenticateToken, isAdmin, async (req: any, res: any) => {
     try {
-      if (req.user && req.user.role !== 'admin') {
-        return res.status(403).json({ error: 'Administrator access required' });
-      }
       await ApiBot.findByIdAndDelete(req.params.id);
       return res.json({ success: true, message: 'Bot deleted from directory' });
     } catch (e: any) {
@@ -1292,11 +1273,8 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
   });
 
   // Admin: Add Trusted Company
-  app.post('/api/admin/trusted-companies', optionalAuth, async (req: any, res: any) => {
+  app.post('/api/admin/trusted-companies', authenticateToken, isAdmin, async (req: any, res: any) => {
     try {
-      if (req.user && req.user.role !== 'admin') {
-        return res.status(403).json({ error: 'Administrator access required to manage trusted companies directory.' });
-      }
       const { name, websiteUrl, logoUrl, industry, description, servicesUsed, isFeatured, order } = req.body;
       if (!name || !websiteUrl) {
         return res.status(400).json({ error: 'Company Name and Website URL are required' });
@@ -1329,11 +1307,8 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
   });
 
   // Admin: Update Trusted Company
-  app.put('/api/admin/trusted-companies/:id', optionalAuth, async (req: any, res: any) => {
+  app.put('/api/admin/trusted-companies/:id', authenticateToken, isAdmin, async (req: any, res: any) => {
     try {
-      if (req.user && req.user.role !== 'admin') {
-        return res.status(403).json({ error: 'Administrator access required' });
-      }
       const company = await TrustedCompany.findById(req.params.id);
       if (!company) return res.status(404).json({ error: 'Company not found' });
 
@@ -1352,11 +1327,8 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
   });
 
   // Admin: Delete Trusted Company
-  app.delete('/api/admin/trusted-companies/:id', optionalAuth, async (req: any, res: any) => {
+  app.delete('/api/admin/trusted-companies/:id', authenticateToken, isAdmin, async (req: any, res: any) => {
     try {
-      if (req.user && req.user.role !== 'admin') {
-        return res.status(403).json({ error: 'Administrator access required' });
-      }
       await TrustedCompany.findByIdAndDelete(req.params.id);
       return res.json({ success: true, message: 'Company deleted from directory' });
     } catch (e: any) {

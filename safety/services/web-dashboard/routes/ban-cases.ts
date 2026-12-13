@@ -1,4 +1,5 @@
 import express from 'express';
+import { escapeRegex } from '../../shared/models';
 import path from 'path';
 import fs from 'fs';
 import { PassThrough } from 'stream';
@@ -103,7 +104,7 @@ export function registerBanCasesRoutes(app: express.Express, context: any) {
 
       if (search && typeof search === 'string' && search.trim()) {
         const queryTerm = search.trim();
-        const regex = new RegExp(queryTerm, 'i');
+        const regex = new RegExp(escapeRegex(queryTerm), 'i');
         filter.$or = [
           { caseNumber: regex },
           { title: regex },

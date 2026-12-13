@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { safeExternalUrl } from '../../utils/safeUrl';
 import { 
   ShieldAlert, 
   Plus, 
@@ -813,7 +814,7 @@ export default function BanCasesManager({ onDataChanged, isAdmin = true }: BanCa
                           {c.evidenceLinks.map((url, idx) => (
                             <a
                               key={idx}
-                              href={url}
+                              href={safeExternalUrl(url)}
                               target="_blank"
                               rel="noreferrer"
                               className="px-2.5 py-1 bg-zinc-100 hover:bg-zinc-200 text-indigo-600 hover:text-indigo-800 rounded-lg text-[10px] font-mono flex items-center gap-1 transition-colors"

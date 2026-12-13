@@ -22,6 +22,7 @@ import {
   ServerBackup,
   createGuildBackup,
   buildTransparentBanDM,
+  escapeRegex,
 } from '../shared/models';
 
 export async function createDiscordBot(shardConfig: ShardConfig = getShardConfiguration()): Promise<Client> {
@@ -208,15 +209,15 @@ function attachCommandHandlers(client: Client, shardConfig: ShardConfig) {
 
         const banCase = await BanCase.findOne({
           $or: [
-            { caseNumber: new RegExp(`^${searchId}$`, 'i') },
+            { caseNumber: new RegExp(`^${escapeRegex(searchId)}$`, 'i') },
             { 'discordAccounts.discordId': searchId },
-            { 'discordAccounts.username': new RegExp(`^${searchId}$`, 'i') },
+            { 'discordAccounts.username': new RegExp(`^${escapeRegex(searchId)}$`, 'i') },
             { 'vrchatAccounts.vrchatUserId': searchId },
           ],
         });
 
         const dbUser = await User.findOne({
-          $or: [{ id: searchId }, { username: new RegExp(`^${searchId}$`, 'i') }, { vrchatUserId: searchId }],
+          $or: [{ id: searchId }, { username: new RegExp(`^${escapeRegex(searchId)}$`, 'i') }, { vrchatUserId: searchId }],
         });
 
         if (banCase && banCase.status === 'active') {

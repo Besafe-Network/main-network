@@ -104,13 +104,23 @@ export default function DeveloperPortal() {
 
   const originUrl = typeof window !== 'undefined' ? window.location.origin : 'https://api.besafenetwork.org';
 
+  const [authRequired, setAuthRequired] = useState(false);
+
+  const getAuthHeaders = (): Record<string, string> => {
+    const token = localStorage.getItem('gg_token') || localStorage.getItem('adminToken');
+    return token ? { 'Authorization': `Bearer ${token}` } : {};
+  };
+
   // Load endpoints
   const loadEndpoints = async (emailQuery?: string) => {
+    const headers = getAuthHeaders();
+    if (!headers['Authorization']) {
+      setAuthRequired(true);
+      setEndpoints([]);
+      return;
+    }
     setLoading(true);
     try {
-      const token = localStorage.getItem('gg_token') || localStorage.getItem('adminToken');
-      const headers: Record<string, string> = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
 
       let url = '/api/v1/enterprise/endpoints';
       const q = emailQuery !== undefined ? emailQuery : filterEmail;
@@ -119,6 +129,7 @@ export default function DeveloperPortal() {
       }
 
       const res = await fetch(url, { headers });
+      setAuthRequired(res.status === 401 || res.status === 403);
       if (res.ok) {
         const data = await res.json();
         setEndpoints(Array.isArray(data) ? data : []);
@@ -174,7 +185,7 @@ export default function DeveloperPortal() {
     try {
       const res = await fetch('/api/v1/enterprise/endpoints', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
         body: JSON.stringify(createForm)
       });
       const data = await res.json();
@@ -182,11 +193,12 @@ export default function DeveloperPortal() {
         throw new Error(data.error || 'Failed to create endpoint');
       }
 
-      localStorage.setItem('dev_portal_email', createForm.developerEmail.trim());
-      setFilterEmail(createForm.developerEmail.trim());
+      const ownerEmail = data.endpoint?.developerEmail || createForm.developerEmail.trim();
+      localStorage.setItem('dev_portal_email', ownerEmail);
+      setFilterEmail(ownerEmail);
       setNewlyCreatedEndpoint(data.endpoint);
       setTestToken(data.endpoint.apiKey);
-      loadEndpoints(createForm.developerEmail.trim());
+      loadEndpoints(ownerEmail);
     } catch (err: any) {
       setFormError(err.message || 'An error occurred while creating endpoint.');
     } finally {
@@ -202,7 +214,8 @@ export default function DeveloperPortal() {
 
     try {
       const res = await fetch(`/api/v1/enterprise/endpoints/${id}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        headers: getAuthHeaders()
       });
       if (res.ok) {
         setEndpoints(prev => prev.filter(e => e._id !== id));
@@ -218,7 +231,8 @@ export default function DeveloperPortal() {
     setPingResult(prev => ({ ...prev, [id]: null }));
     try {
       const res = await fetch(`/api/v1/enterprise/endpoints/${id}/test`, {
-        method: 'POST'
+        method: 'POST',
+        headers: getAuthHeaders()
       });
       const data = await res.json();
       setPingResult(prev => ({ ...prev, [id]: data }));
@@ -239,7 +253,7 @@ export default function DeveloperPortal() {
     setActiveLogsEndpoint(endpoint);
     setLoadingLogs(true);
     try {
-      const res = await fetch(`/api/v1/enterprise/endpoints/${endpoint._id}/logs`);
+      const res = await fetch(`/api/v1/enterprise/endpoints/${endpoint._id}/logs`, { headers: getAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
         setLogsList(Array.isArray(data) ? data : []);
@@ -535,7 +549,21 @@ func main() {
           </div>
         </div>
 
-        {endpoints.length === 0 ? (
+        {authRequired ? (
+          <div className="p-8 text-center border-2 border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/30">
+            <Key className="w-10 h-10 text-zinc-400 mx-auto mb-3" />
+            <h3 className="font-mono text-sm font-bold uppercase text-zinc-700 dark:text-zinc-300">Sign In Required</h3>
+            <p className="text-xs text-zinc-500 max-w-md mx-auto mt-1 mb-4">
+              Sign in to your BeSafe account to create and manage enterprise endpoints. Endpoints are registered to your account email.
+            </p>
+            <Link
+              to="/dashboard"
+              className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white font-mono text-xs font-bold uppercase border-2 border-[#141414] shadow-[-2px_2px_0px_0px_rgba(20,20,20,1)] hover:bg-indigo-700"
+            >
+              <span>Sign In</span>
+            </Link>
+          </div>
+        ) : endpoints.length === 0 ? (
           <div className="p-8 text-center border-2 border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/30">
             <Key className="w-10 h-10 text-zinc-400 mx-auto mb-3" />
             <h3 className="font-mono text-sm font-bold uppercase text-zinc-700 dark:text-zinc-300">No Enterprise Endpoints Configured</h3>
