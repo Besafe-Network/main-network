@@ -48,6 +48,7 @@ import SubmitReport from './pages/SubmitReport';
 import VRChatBroadcast from './pages/VRChatBroadcast';
 import ApiKeyApplication from './components/ApiKeyApplication';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
+import { useVersion } from './hooks/useVersion';
 
 function ThemeToggleButton() {
   const { theme, toggleTheme } = useTheme();
@@ -77,6 +78,7 @@ function ThemeToggleButton() {
 
 function MainLayout() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const version = useVersion();
   const location = useLocation();
 
   const closeMenu = () => setMobileMenuOpen(false);
@@ -325,7 +327,7 @@ function MainLayout() {
         </div>
         <div className="max-w-7xl mx-auto mt-12 pt-12 border-t border-[#E4E3E0]/10 flex justify-between items-center">
           <span className="font-mono text-[10px] opacity-30 uppercase tracking-widest">© 2026 BeSafe Network</span>
-          <span className="font-mono text-[10px] opacity-30 uppercase tracking-widest">v1.0.4-stable</span>
+          <span className="font-mono text-[10px] opacity-30 uppercase tracking-widest">{version}</span>
         </div>
       </footer>
     </div>
