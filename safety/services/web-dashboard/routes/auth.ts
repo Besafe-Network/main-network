@@ -448,7 +448,7 @@ export function registerAuthRoutes(app: express.Express, context: any) {
 
       await notifyAdmins('New Subject Report', `A new safety report has been filed against ${targetDisplayName || targetUserId} (${targetUserId}) by ${reporterUserId}.${cleanedVrchat ? ` Connected VRChat Account ID: ${cleanedVrchat}` : ''}`);
 
-      res.json({ success: true, reportId: report._id });
+      res.json({ success: true, reportId: report._id, accessToken: (report as any).accessToken });
     } catch (e) {
       console.error(e);
       res.status(500).json({ error: 'Failed to submit report' });

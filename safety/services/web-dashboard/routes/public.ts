@@ -1,5 +1,5 @@
 import express from 'express';
-import { escapeRegex } from '../../shared/models';
+import { escapeRegex, generateTicketAccessToken, hasTicketAccess } from '../../shared/models';
 import { findUserByQuery as sharedFindUserByQuery } from '../user-lookup';
 import { serviceClient } from '../service-client';
 import path from 'path';
@@ -786,6 +786,7 @@ const findUserByQuery = sharedFindUserByQuery;
       res.json({
         success: true,
         reportId: report._id,
+        accessToken: (report as any).accessToken,
         message: 'Report logged and assigned to staff triage queue.'
       });
     } catch (e) {
@@ -815,6 +816,7 @@ const findUserByQuery = sharedFindUserByQuery;
       res.json({
         success: true,
         appealId: appeal._id,
+        accessToken: (appeal as any).accessToken,
         status: 'PENDING_REVIEW',
         message: 'Appeal successfully submitted. You will receive an email upon review.'
       });
@@ -947,7 +949,7 @@ const findUserByQuery = sharedFindUserByQuery;
 
       await notifyAdmins('New Ban Appeal', `A new appeal has been submitted for user ${userId}.\nReason: ${reason}`);
 
-      res.json({ success: true, appealId: appeal._id });
+      res.json({ success: true, appealId: appeal._id, accessToken: (appeal as any).accessToken });
     } catch (e) {
       console.error('Error submitting appeal:', e);
       res.status(500).json({ error: 'Failed to submit appeal' });
@@ -1169,8 +1171,9 @@ const findUserByQuery = sharedFindUserByQuery;
   app.post('/api/admin/reports/:id/message', authenticateToken, isModOrAdmin, async (req: any, res) => {
     try {
       const { content, attachments } = req.body;
-      const report = await Report.findById(req.params.id);
+      const report: any = await Report.findById(req.params.id).select('+accessToken');
       if (!report) return res.status(404).json({ error: 'Report not found' });
+      if (!report.accessToken) report.accessToken = generateTicketAccessToken();
 
       const filteredAttachments = Array.isArray(attachments) ? attachments.filter(Boolean) : [];
 
@@ -1183,7 +1186,7 @@ const findUserByQuery = sharedFindUserByQuery;
       await safeSaveReport(report);
 
       const baseUrl = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
-      const replyUrl = `${baseUrl}/report-reply?id=${report._id}`;
+      const replyUrl = `${baseUrl}/report-reply?id=${report._id}&token=${report.accessToken}`;
 
       // DM reporter on Discord if reporter has a Discord User ID
       const discordIdMatch = report.reporterUserId ? report.reporterUserId.match(/(\d{17,20})/) : null;
@@ -1224,8 +1227,9 @@ const findUserByQuery = sharedFindUserByQuery;
   app.post('/api/admin/appeals/:id/message', authenticateToken, isModOrAdmin, async (req: any, res) => {
     try {
       const { content, attachments } = req.body;
-      const appeal = await Appeal.findById(req.params.id);
+      const appeal: any = await Appeal.findById(req.params.id).select('+accessToken');
       if (!appeal) return res.status(404).json({ error: 'Appeal not found' });
+      if (!appeal.accessToken) appeal.accessToken = generateTicketAccessToken();
 
       const filteredAttachments = Array.isArray(attachments) ? attachments.filter(Boolean) : [];
 
@@ -1237,7 +1241,7 @@ const findUserByQuery = sharedFindUserByQuery;
       await safeSaveAppeal(appeal);
 
       const baseUrl = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
-      const replyUrl = `${baseUrl}/appeal-reply?id=${appeal._id}`;
+      const replyUrl = `${baseUrl}/appeal-reply?id=${appeal._id}&token=${appeal.accessToken}`;
       const email = EmailTemplates.getAppealMessageEmail(appeal.userId, content, replyUrl, filteredAttachments);
       await sendMail(appeal.email, email.subject, email.text, email.html, email.mailAttachments);
 
@@ -1262,8 +1266,8 @@ const findUserByQuery = sharedFindUserByQuery;
         return res.status(400).json({ error: 'Message content or attachment required' });
       }
       
-      const appeal = await Appeal.findById(req.params.id);
-      if (!appeal) return res.status(404).json({ error: 'Appeal not found' });
+      const appeal = await Appeal.findById(req.params.id).select('+accessToken');
+      if (!appeal || !hasTicketAccess(appeal, req.body?.token ?? req.query?.token)) return res.status(404).json({ error: 'Appeal not found' });
       if (appeal.status === 'approved' || appeal.status === 'denied') {
         return res.status(403).json({ error: 'Appeal session is closed.' });
       }
@@ -1289,8 +1293,8 @@ const findUserByQuery = sharedFindUserByQuery;
         return res.status(400).json({ error: 'Message content or attachment required' });
       }
       
-      const report = await Report.findById(req.params.id);
-      if (!report) return res.status(404).json({ error: 'Report ticket not found' });
+      const report = await Report.findById(req.params.id).select('+accessToken');
+      if (!report || !hasTicketAccess(report, req.body?.token ?? req.query?.token)) return res.status(404).json({ error: 'Report ticket not found' });
       if (report.status === 'reviewed' || report.status === 'dismissed') {
         return res.status(403).json({ error: 'Report session is closed.' });
       }
@@ -1312,11 +1316,23 @@ const findUserByQuery = sharedFindUserByQuery;
 
   app.get('/api/report/:id/public', async (req, res) => {
     try {
-      const report = await Report.findById(req.params.id).select('targetUserId targetDisplayName reporterUserId reason attachments evidenceLinks status claimedBy messages vrchatAccount createdAt');
-      if (!report) return res.status(404).json({ error: 'Report ticket not found' });
-      res.json(report);
+      const report = await Report.findById(req.params.id).select('targetUserId targetDisplayName reporterUserId reason attachments evidenceLinks status claimedBy messages vrchatAccount createdAt accessToken').lean();
+      if (!report || !hasTicketAccess(report, req.query?.token)) return res.status(404).json({ error: 'Report ticket not found' });
+      const { accessToken, ...publicReport } = report as any;
+      res.json(publicReport);
     } catch (e) {
       res.status(500).json({ error: 'Failed to fetch report' });
+    }
+  });
+
+  app.get('/api/appeal/:id/public', async (req, res) => {
+    try {
+      const appeal = await Appeal.findById(req.params.id).select('userId reason vrchatAccount attachments status claimedBy messages createdAt accessToken').lean();
+      if (!appeal || !hasTicketAccess(appeal, req.query?.token)) return res.status(404).json({ error: 'Appeal not found' });
+      const { accessToken, ...publicAppeal } = appeal as any;
+      res.json(publicAppeal);
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to fetch appeal' });
     }
   });
 
