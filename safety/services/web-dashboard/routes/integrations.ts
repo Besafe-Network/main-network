@@ -1,4 +1,5 @@
 import express from 'express';
+import { escapeRegex } from '../../shared/models';
 import { serviceClient } from '../service-client';
 import path from 'path';
 import fs from 'fs';
@@ -829,7 +830,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         banlist = await CustomBanlist.findOne({
           $or: [
             { name: listId },
-            { name: new RegExp(`^${listId.replace(/[-_]/g, ' ')}$`, 'i') }
+            { name: new RegExp(`^${escapeRegex(listId.replace(/[-_]/g, ' '))}$`, 'i') }
           ]
         });
       }
@@ -874,7 +875,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         banlist = await CustomBanlist.findOne({
           $or: [
             { name: listId },
-            { name: new RegExp(`^${listId.replace(/[-_]/g, ' ')}$`, 'i') }
+            { name: new RegExp(`^${escapeRegex(listId.replace(/[-_]/g, ' '))}$`, 'i') }
           ]
         });
       }
@@ -946,7 +947,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         banlist = await CustomBanlist.findOne({
           $or: [
             { name: listId },
-            { name: new RegExp(`^${listId.replace(/[-_]/g, ' ')}$`, 'i') }
+            { name: new RegExp(`^${escapeRegex(listId.replace(/[-_]/g, ' '))}$`, 'i') }
           ]
         });
       }
@@ -993,7 +994,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         banlist = await CustomBanlist.findOne({
           $or: [
             { name: listId },
-            { name: new RegExp(`^${listId.replace(/[-_]/g, ' ')}$`, 'i') }
+            { name: new RegExp(`^${escapeRegex(listId.replace(/[-_]/g, ' '))}$`, 'i') }
           ]
         });
       }
@@ -1180,7 +1181,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         if (single) requests = [single];
       }
       if (requests.length === 0 && email) {
-        requests = await ApiKeyRequest.find({ developerEmail: new RegExp(`^${email}$`, 'i') })
+        requests = await ApiKeyRequest.find({ developerEmail: new RegExp(`^${escapeRegex(email)}$`, 'i') })
           .sort({ createdAt: -1 })
           .limit(10)
           .lean();
@@ -1188,7 +1189,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
       // Check if an active ApiKey has been issued for this email
       const issuedKeys = email
-        ? await ApiKey.find({ ownerEmail: new RegExp(`^${email}$`, 'i') })
+        ? await ApiKey.find({ ownerEmail: new RegExp(`^${escapeRegex(email)}$`, 'i') })
             .select('botName botId isRevoked createdAt lastUsedAt')
             .sort({ createdAt: -1 })
             .lean()

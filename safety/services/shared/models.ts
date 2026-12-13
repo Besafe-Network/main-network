@@ -694,6 +694,10 @@ export function extractVRChatGroupId(input: string): string {
   return grpMatch ? grpMatch[0] : trimmed;
 }
 
+export function escapeRegex(input: string): string {
+  return String(input).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 export function extractVRChatUserId(input: string): string {
   if (!input) return '';
   const trimmed = input.trim();
