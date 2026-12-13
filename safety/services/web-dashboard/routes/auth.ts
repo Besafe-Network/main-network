@@ -473,31 +473,36 @@ export function registerAuthRoutes(app: express.Express, context: any) {
   });
 
   // Age Verification Routes (Handles direct website submissions, Discord submissions, and instant auto-verify)
+  // Auto-verification only ever matches the signed-in account's own email / linked Discord ID.
+  // Body-supplied identifiers are ignored so callers cannot claim (or read) another user's verification.
   app.post('/api/verify/auto-check', async (req: any, res: any) => {
     try {
-      let email = req.body?.email || req.body?.mail;
-      let discordId = req.body?.discordId || req.body?.userId;
+      let email: string | null = null;
+      let discordId: string | null = null;
       let adminId: string | null = null;
 
-      // Check if user is logged in
       const authHeader = req.headers['authorization'];
       if (authHeader && authHeader.startsWith('Bearer ')) {
         try {
           const token = authHeader.split(' ')[1];
           const decoded: any = jwt.verify(token, process.env.JWT_SECRET || 'secret');
           if (decoded && decoded.id) {
-            adminId = decoded.id;
-            const adminUser = await Admin.findById(adminId);
+            const adminUser = await Admin.findById(decoded.id);
             if (adminUser) {
-              if (!email && adminUser.email) email = adminUser.email;
-              if (!discordId && adminUser.discordId) discordId = adminUser.discordId;
+              adminId = adminUser._id.toString();
+              email = adminUser.email || null;
+              discordId = adminUser.discordId || null;
             }
           }
         } catch (e) {}
       }
 
+      if (!adminId) {
+        return res.status(401).json({ error: 'Please sign in to check your account against verified Discord records.' });
+      }
+
       if (!email && !discordId) {
-        return res.status(400).json({ error: 'Please provide an email address or Discord ID to check.' });
+        return res.status(400).json({ error: 'Link a Discord account or add an email to your account to use instant verification.' });
       }
 
       const match = await checkAndAutoVerifyFromDiscord({ email, adminId, discordId });
@@ -550,21 +555,23 @@ export function registerAuthRoutes(app: express.Express, context: any) {
         }
       }
 
-      // 1. Auto-verify check: If email matches an already verified Discord user, approve instantly!
+      // 1. Auto-verify check (signed-in accounts only, using the account's own email / linked Discord ID)
       const candidateEmail = (email || '').trim().toLowerCase();
-      if (candidateEmail || userId) {
+      const accountEmail = String(adminUser?.email || '').trim().toLowerCase();
+      const accountDiscordId = adminUser?.discordId || '';
+      if (adminUser && (accountEmail || accountDiscordId)) {
         const autoMatch = await checkAndAutoVerifyFromDiscord({
-          email: candidateEmail || undefined,
-          adminId: adminUser?._id,
-          discordId: userId
+          email: accountEmail || undefined,
+          adminId: adminUser._id,
+          discordId: accountDiscordId || undefined
         });
 
         if (autoMatch) {
           const matchedDob = autoMatch.dob || (dob ? new Date(dob) : new Date('2000-01-01'));
           const request = new VerificationRequest({
-            userId: String(userId || autoMatch.discordId || 'web').trim(),
-            username: username || adminUser?.username || '',
-            email: candidateEmail || autoMatch.email || '',
+            userId: String(accountDiscordId || autoMatch.discordId || adminUser._id.toString()).trim(),
+            username: adminUser.displayName || adminUser.username || '',
+            email: accountEmail || autoMatch.email || '',
             source: source || 'web',
             idPhoto: idPhoto || 'auto-verified-discord-match',
             facePhoto: facePhoto || 'auto-verified-discord-match',
