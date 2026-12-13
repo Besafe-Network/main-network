@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { safeExternalUrl } from '../../utils/safeUrl';
 import { 
   Building2, 
   Plus, 
@@ -297,7 +298,7 @@ export default function TrustedCompaniesManager() {
               {/* Actions Footer */}
               <div className="pt-3 border-t border-zinc-800 flex items-center justify-between">
                 <a
-                  href={comp.websiteUrl}
+                  href={safeExternalUrl(comp.websiteUrl)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-zinc-400 hover:text-amber-400 font-mono text-[10px] flex items-center gap-1 transition-colors truncate max-w-[150px]"

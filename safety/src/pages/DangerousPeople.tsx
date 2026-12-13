@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { safeExternalUrl } from '../utils/safeUrl';
 import { ShieldAlert, Info, ExternalLink, X, Search, AlertTriangle, Eye, ArrowLeft, MessageSquare, Copy, Check } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -352,7 +353,7 @@ export default function DangerousPeople() {
                         <div key={i} className="bg-white dark:bg-zinc-800 border-2 border-[#141414] dark:border-zinc-700 p-4 font-mono text-[10px] break-all flex items-start gap-3 group text-zinc-900 dark:text-zinc-100">
                           <span className="bg-[#141414] dark:bg-zinc-900 text-white px-1.5 py-0.5 rounded-sm">EYE-{i+1}</span>
                           <span className="opacity-70 flex-1">{item}</span>
-                          <a href={item} target="_blank" rel="noopener noreferrer" className="opacity-0 group-hover:opacity-100"><ExternalLink className="w-3 h-3 hover:text-red-600 transition-colors" /></a>
+                          <a href={safeExternalUrl(item)} target="_blank" rel="noopener noreferrer" className="opacity-0 group-hover:opacity-100"><ExternalLink className="w-3 h-3 hover:text-red-600 transition-colors" /></a>
                         </div>
                       ))
                     ) : (

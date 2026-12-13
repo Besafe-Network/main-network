@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { safeExternalUrl } from '../utils/safeUrl';
 import { 
   ShieldCheck, 
   Search, 
@@ -494,7 +495,7 @@ export default function ProtectedNetwork() {
                           </div>
                           {server.linkedVRChatGroup.joinUrl && (
                             <a
-                              href={server.linkedVRChatGroup.joinUrl}
+                              href={safeExternalUrl(server.linkedVRChatGroup.joinUrl)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="text-[10px] font-mono font-black uppercase px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shrink-0 flex items-center gap-1 shadow transition-all hover:scale-105"
@@ -531,7 +532,7 @@ export default function ProtectedNetwork() {
 
                       {server.inviteUrl ? (
                         <a
-                          href={server.inviteUrl}
+                          href={safeExternalUrl(server.inviteUrl)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="bg-[#5865F2] hover:bg-[#4752c4] text-white px-4 py-2 font-mono text-xs font-bold uppercase tracking-wider rounded flex items-center gap-1.5 transition-colors shadow"
@@ -632,7 +633,7 @@ export default function ProtectedNetwork() {
                           </div>
                           {group.linkedDiscordServer.inviteUrl && (
                             <a
-                              href={group.linkedDiscordServer.inviteUrl}
+                              href={safeExternalUrl(group.linkedDiscordServer.inviteUrl)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="text-[10px] font-mono font-black uppercase px-2.5 py-1 bg-[#5865F2] hover:bg-[#4752c4] text-white rounded-lg shrink-0 flex items-center gap-1 shadow transition-all hover:scale-105"
@@ -667,7 +668,7 @@ export default function ProtectedNetwork() {
 
                       {group.joinUrl ? (
                         <a
-                          href={group.joinUrl}
+                          href={safeExternalUrl(group.joinUrl)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 font-mono text-xs font-bold uppercase tracking-wider rounded flex items-center gap-1.5 transition-colors shadow"
@@ -823,7 +824,7 @@ export default function ProtectedNetwork() {
                   <div className="flex gap-2">
                     {bot.inviteUrl && (
                       <a
-                        href={bot.inviteUrl}
+                        href={safeExternalUrl(bot.inviteUrl)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="flex-1 bg-[#141414] dark:bg-zinc-100 hover:bg-blue-600 dark:hover:bg-blue-500 text-white dark:text-zinc-950 dark:hover:text-white py-2 font-mono text-xs font-bold uppercase tracking-wider text-center rounded transition-colors flex items-center justify-center gap-1.5"
@@ -834,7 +835,7 @@ export default function ProtectedNetwork() {
                     )}
                     {bot.websiteUrl && (
                       <a
-                        href={bot.websiteUrl}
+                        href={safeExternalUrl(bot.websiteUrl)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="px-3 py-2 border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-200 font-mono text-xs font-bold uppercase rounded transition-colors flex items-center justify-center"
