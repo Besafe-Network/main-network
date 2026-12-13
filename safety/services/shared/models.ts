@@ -694,6 +694,11 @@ export function extractVRChatGroupId(input: string): string {
   return grpMatch ? grpMatch[0] : trimmed;
 }
 
+export function toHttpUrlOrEmpty(input: unknown): string {
+  const value = typeof input === 'string' ? input.trim() : '';
+  return /^https?:\/\//i.test(value) ? value : '';
+}
+
 export function escapeRegex(input: string): string {
   return String(input).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

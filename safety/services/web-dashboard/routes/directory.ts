@@ -1,4 +1,5 @@
 import express from 'express';
+import { toHttpUrlOrEmpty } from '../../shared/models';
 import { serviceClient } from '../service-client';
 import path from 'path';
 import fs from 'fs';
@@ -1077,13 +1078,13 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
         guild.publicListing.description = description.slice(0, 500);
       }
       if (typeof inviteUrl === 'string') {
-        guild.publicListing.inviteUrl = inviteUrl.trim();
+        guild.publicListing.inviteUrl = toHttpUrlOrEmpty(inviteUrl);
       }
       if (typeof category === 'string') {
         guild.publicListing.category = category.trim();
       }
       if (typeof iconUrl === 'string') {
-        guild.publicListing.iconUrl = iconUrl.trim();
+        guild.publicListing.iconUrl = toHttpUrlOrEmpty(iconUrl);
       }
       if (typeof memberCount === 'number') {
         guild.publicListing.memberCount = memberCount;
@@ -1133,7 +1134,7 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
         group.publicListing.description = description.slice(0, 500);
       }
       if (typeof joinUrl === 'string') {
-        group.publicListing.joinUrl = joinUrl.trim();
+        group.publicListing.joinUrl = toHttpUrlOrEmpty(joinUrl);
       }
       if (typeof category === 'string') {
         group.publicListing.category = category.trim();

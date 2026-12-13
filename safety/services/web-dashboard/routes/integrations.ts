@@ -1,5 +1,5 @@
 import express from 'express';
-import { escapeRegex } from '../../shared/models';
+import { escapeRegex, toHttpUrlOrEmpty } from '../../shared/models';
 import { serviceClient } from '../service-client';
 import path from 'path';
 import fs from 'fs';
@@ -1419,8 +1419,8 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
           isListed: Boolean(cleanedSettings.publicListing.isListed),
           description: String(cleanedSettings.publicListing.description || ''),
           category: String(cleanedSettings.publicListing.category || 'General Community'),
-          inviteUrl: String(cleanedSettings.publicListing.inviteUrl || ''),
-          iconUrl: String(cleanedSettings.publicListing.iconUrl || guild.publicListing?.iconUrl || ''),
+          inviteUrl: toHttpUrlOrEmpty(cleanedSettings.publicListing.inviteUrl),
+          iconUrl: toHttpUrlOrEmpty(cleanedSettings.publicListing.iconUrl || guild.publicListing?.iconUrl),
           memberCount: Number(cleanedSettings.publicListing.memberCount || guild.publicListing?.memberCount || 0)
         };
       }

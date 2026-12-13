@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { safeExternalUrl } from '../utils/safeUrl';
 import { 
   Building2, 
   ExternalLink, 
@@ -226,7 +227,7 @@ export default function TrustedBy() {
                 </span>
 
                 <a
-                  href={company.websiteUrl}
+                  href={safeExternalUrl(company.websiteUrl)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="bg-[#141414] dark:bg-zinc-100 hover:bg-amber-500 dark:hover:bg-amber-400 hover:text-black dark:hover:text-black text-white dark:text-zinc-950 px-4 py-2 font-mono text-xs font-bold uppercase tracking-wider rounded flex items-center gap-1.5 transition-colors shadow"
