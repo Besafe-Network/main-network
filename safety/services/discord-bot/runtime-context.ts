@@ -76,7 +76,7 @@ export function createDiscordRuntimeContext(
       if (!verifiedUser && !approvedRequest) return null;
 
       const rawDob = verifiedUser?.dob || approvedRequest?.dob;
-      const dob = rawDob ? new Date(rawDob) : new Date('2000-01-01');
+      const dob = rawDob ? new Date(rawDob) : null;
       const ageVerifiedAt = verifiedUser?.ageVerifiedAt || approvedRequest?.updatedAt || new Date();
       const matchedDiscordId = verifiedUser?.id || (approvedRequest?.source === 'discord' ? approvedRequest.userId : discordId);
       const adminQuery = options.adminId
@@ -91,7 +91,7 @@ export function createDiscordRuntimeContext(
         admin = await models.Admin.findOneAndUpdate(adminQuery, {
           $set: {
             isAgeVerified: true,
-            dob,
+            ...(dob ? { dob } : {}),
             ageVerifiedAt,
             isEmailVerified: true,
             ...(matchedDiscordId ? { discordId: matchedDiscordId } : {}),
@@ -101,7 +101,7 @@ export function createDiscordRuntimeContext(
 
       if (matchedDiscordId) {
         await models.User.findOneAndUpdate({ id: matchedDiscordId }, {
-          $set: { isAgeVerified: true, dob, ageVerifiedAt, ...(email ? { email } : {}) },
+          $set: { isAgeVerified: true, ...(dob ? { dob } : {}), ageVerifiedAt, ...(email ? { email } : {}) },
         }, { upsert: true });
       }
 
@@ -117,7 +117,7 @@ export function createDiscordRuntimeContext(
           username: admin?.username || verifiedUser?.username || '',
           email: email || verifiedUser?.email || '',
           source: 'discord',
-          dob,
+          ...(dob ? { dob } : {}),
           status: 'approved',
           adminNotes: 'Auto-verified: email matches already verified Discord user',
         }).save().catch(() => null);
@@ -126,7 +126,7 @@ export function createDiscordRuntimeContext(
         action: 'AUTO_AGE_VERIFIED',
         adminId: 'SYSTEM',
         targetId: email || matchedDiscordId || 'User',
-        details: `Auto-verified account: email ${email || 'N/A'} matches verified Discord user (${matchedDiscordId || 'N/A'}). DOB: ${dob.toISOString().split('T')[0]}`,
+        details: `Auto-verified account: email ${email || 'N/A'} matches verified Discord user (${matchedDiscordId || 'N/A'}). DOB: ${dob ? dob.toISOString().split('T')[0] : 'not recorded'}`,
       }).save().catch(() => null);
       return { matched: true, email: email || verifiedUser?.email || approvedRequest?.email, discordId: matchedDiscordId, dob, ageVerifiedAt, admin, verifiedDiscordUser: verifiedUser, approvedReq: approvedRequest };
     } catch (error) {

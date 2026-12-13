@@ -1257,10 +1257,24 @@ export default function Dashboard() {
 
   const handleToggleAccountVerification = async (
     staffId: string,
-    payload: { isAgeVerified?: boolean }
+    payload: { isAgeVerified?: boolean; dob?: string }
   ) => {
     const token = localStorage.getItem('gg_token');
     if (!token) return;
+
+    const nextPayload = { ...payload };
+    if (nextPayload.isAgeVerified === true && !nextPayload.dob) {
+      const dobInput = window.prompt('Enter the verified date of birth (YYYY-MM-DD). Leave blank only if this account has confirmed VRChat 18+ verification.');
+      if (dobInput === null) return;
+      if (dobInput.trim()) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dobInput.trim())) {
+          setError('Date of birth must use YYYY-MM-DD format.');
+          return;
+        }
+        nextPayload.dob = dobInput.trim();
+      }
+    }
+
     setAccountActionLoadingId(staffId);
     try {
       const res = await fetch(`/api/admin/staff/${staffId}/verify`, {
@@ -1269,7 +1283,7 @@ export default function Dashboard() {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(nextPayload)
       });
       const data = await res.json();
       if (res.ok) {

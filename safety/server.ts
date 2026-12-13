@@ -157,6 +157,29 @@ async function startServer() {
         connectTimeoutMS: 5000,
       });
       console.log('Connected to MongoDB');
+      const fabricatedDob = new Date('2000-01-01T00:00:00.000Z');
+      Promise.all([
+        User.updateMany({ dob: fabricatedDob }, { $unset: { dob: 1 } }),
+        Admin.updateMany({ dob: fabricatedDob }, { $unset: { dob: 1 } }),
+        VerificationRequest.updateMany({ dob: fabricatedDob }, { $unset: { dob: 1 } }),
+        User.updateMany(
+          { vrchatAgeVerified: true, $or: [{ vrchatAgeVerificationStatus: { $exists: false } }, { vrchatAgeVerificationStatus: '' }] },
+          { $set: { vrchatAgeVerified: false, vrchatAgeVerificationStatus: 'legacy-unknown' } }
+        ),
+        Admin.updateMany(
+          { vrchatAgeVerified: true, $or: [{ vrchatAgeVerificationStatus: { $exists: false } }, { vrchatAgeVerificationStatus: '' }] },
+          { $set: { vrchatAgeVerified: false, vrchatAgeVerificationStatus: 'legacy-unknown' } }
+        )
+      ]).then(([userResult, adminResult, requestResult, legacyUserResult, legacyAdminResult]) => {
+        const cleared = (userResult.modifiedCount || 0) + (adminResult.modifiedCount || 0) + (requestResult.modifiedCount || 0);
+        if (cleared > 0) {
+          console.warn(`[Age Verification] Cleared ${cleared} fabricated legacy 2000-01-01 date-of-birth values.`);
+        }
+        const legacyFlagsReset = (legacyUserResult.modifiedCount || 0) + (legacyAdminResult.modifiedCount || 0);
+        if (legacyFlagsReset > 0) {
+          console.warn(`[Age Verification] Reset ${legacyFlagsReset} legacy VRChat adult flags pending authoritative re-verification.`);
+        }
+      }).catch((err) => console.error('[Age Verification] Failed to migrate legacy age verification data:', err));
       // Migrate any legacy base64 image strings to local image files
       // Clean up any previously saved watchlist avatars
       cleanupSavedWatchlistAvatars().catch(() => {});
@@ -1060,7 +1083,7 @@ async function startServer() {
       }
 
       const rawDob = verifiedDiscordUser?.dob || approvedReq?.dob;
-      const dob: Date = rawDob ? new Date(rawDob) : new Date('2000-01-01');
+      const dob: Date | null = rawDob ? new Date(rawDob) : null;
       const ageVerifiedAt: Date = verifiedDiscordUser?.ageVerifiedAt || approvedReq?.updatedAt || new Date();
       const matchedDiscordId = verifiedDiscordUser?.id || (approvedReq?.source === 'discord' ? approvedReq?.userId : (discordId || null));
 
@@ -1080,7 +1103,7 @@ async function startServer() {
           {
             $set: {
               isAgeVerified: true,
-              dob,
+              ...(dob ? { dob } : {}),
               ageVerifiedAt,
               ...(matchedDiscordId ? { discordId: matchedDiscordId } : {})
             }
@@ -1096,7 +1119,7 @@ async function startServer() {
           {
             $set: {
               isAgeVerified: true,
-              dob,
+              ...(dob ? { dob } : {}),
               ageVerifiedAt,
               ...(email ? { email } : {})
             }
@@ -1119,7 +1142,7 @@ async function startServer() {
           username: updatedAdmin?.username || verifiedDiscordUser?.username || '',
           email: email || verifiedDiscordUser?.email || '',
           source: 'discord',
-          dob,
+          ...(dob ? { dob } : {}),
           status: 'approved',
           adminNotes: 'Auto-verified: email matches already verified Discord user'
         }).save().catch(() => null);
@@ -1129,7 +1152,7 @@ async function startServer() {
         action: 'AUTO_AGE_VERIFIED',
         adminId: 'SYSTEM',
         targetId: email || matchedDiscordId || 'User',
-        details: `Auto-verified account: email ${email || 'N/A'} matches verified Discord user (${matchedDiscordId || 'N/A'}). DOB: ${dob.toISOString().split('T')[0]}`
+        details: `Auto-verified account: email ${email || 'N/A'} matches verified Discord user (${matchedDiscordId || 'N/A'}). DOB: ${dob ? dob.toISOString().split('T')[0] : 'not recorded'}`
       }).save().catch(() => null);
 
       return {

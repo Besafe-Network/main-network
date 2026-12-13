@@ -1,5 +1,6 @@
 import {
   SystemConfig,
+  Admin,
   BanCase,
   CustomBanlist,
   Guild,
@@ -531,30 +532,55 @@ export async function syncVRChatAgeVerificationFlags(
     if ((!config.vrchatUsername || !config.vrchatPassword) && !config.vrchatCookie) return;
 
     const staleCutoff = new Date(Date.now() - 6 * 60 * 60 * 1000);
-    const candidates = await User.find({
+    const staleFilter = {
       vrchatUserId: { $nin: ['', null] },
-      isAgeVerified: { $ne: true },
       $or: [
-        { vrchatLastCheckedAt: { $exists: false } },
-        { vrchatLastCheckedAt: { $lte: staleCutoff } },
+        { vrchatAgeLastCheckedAt: { $exists: false } },
+        { vrchatAgeLastCheckedAt: null },
+        { vrchatAgeLastCheckedAt: { $lte: staleCutoff } },
       ],
-    }).limit(50 * activeInstanceCount).catch(() => []);
-    const users = candidates.filter((_, idx) => idx % activeInstanceCount === activeInstanceId).slice(0, 50);
+    };
+    const [userCandidates, adminCandidates] = await Promise.all([
+      User.find(staleFilter).limit(50 * activeInstanceCount).catch(() => []),
+      Admin.find(staleFilter).limit(50 * activeInstanceCount).catch(() => []),
+    ]);
 
-    for (const user of users) {
+    const candidatesByVRChatId = new Map<string, { label: string; records: any[] }>();
+    for (const user of userCandidates as any[]) {
+      const key = String(user.vrchatUserId || '').trim();
+      if (!key) continue;
+      const entry = candidatesByVRChatId.get(key) || { label: user.vrchatUsername || key, records: [] };
+      entry.records.push(user);
+      candidatesByVRChatId.set(key, entry);
+    }
+    for (const admin of adminCandidates as any[]) {
+      const key = String(admin.vrchatUserId || '').trim();
+      if (!key) continue;
+      const entry = candidatesByVRChatId.get(key) || { label: admin.vrchatUsername || key, records: [] };
+      entry.records.push(admin);
+      candidatesByVRChatId.set(key, entry);
+    }
+
+    const candidates = Array.from(candidatesByVRChatId.entries())
+      .filter((_, idx) => idx % activeInstanceCount === activeInstanceId)
+      .slice(0, 50);
+
+    for (const [vrchatUserId, candidate] of candidates) {
       try {
-        const verified = await syncVRChatAgeVerifiedFlag(user.vrchatUserId);
+        const verified = await syncVRChatAgeVerifiedFlag(vrchatUserId);
         if (verified) {
           await new Log({
             action: 'VRCHAT_AGE_FLAG_SYNCED',
             adminId: 'VRCHAT_BOT',
-            targetId: user.id,
-            details: `Age verification flag synced from VRChat system_age_verified tag for linked account ${user.vrchatUsername || user.vrchatUserId} (${user.vrchatUserId}).`,
+            targetId: vrchatUserId,
+            details: `Confirmed 18+ age verification status synced from VRChat for linked account ${candidate.label} (${vrchatUserId}).`,
           }).save().catch(() => null);
         }
       } catch {}
-      user.vrchatLastCheckedAt = new Date();
-      await user.save().catch(() => null);
+      for (const record of candidate.records) {
+        record.vrchatAgeLastCheckedAt = new Date();
+        await record.save().catch(() => null);
+      }
       await new Promise((r) => setTimeout(r, 1200));
     }
   } catch (err: any) {

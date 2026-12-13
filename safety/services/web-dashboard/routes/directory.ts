@@ -1,5 +1,5 @@
 import express from 'express';
-import { toHttpUrlOrEmpty } from '../../shared/models';
+import { hasAdultAgeProof, toHttpUrlOrEmpty } from '../../shared/models';
 import { serviceClient } from '../service-client';
 import path from 'path';
 import fs from 'fs';
@@ -1516,6 +1516,9 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
   app.post('/api/admin/verifications/:id/action', authenticateToken, isModOrAdmin, async (req: any, res) => {
     try {
       const { status, adminNotes } = req.body;
+      if (status !== 'approved' && status !== 'rejected') {
+        return res.status(400).json({ error: 'Status must be approved or rejected.' });
+      }
       const request = await VerificationRequest.findByIdAndUpdate(req.params.id, { 
         $set: {
           status, 
@@ -1575,10 +1578,13 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
 
         // Send DM notification
         try {
+          const approvedAsAdult = status === 'approved' && hasAdultAgeProof(request);
           const embed = {
             title: `Age Verification ${status.charAt(0).toUpperCase() + status.slice(1)}`,
             description: status === 'approved'
-              ? '✅ Your age verification has been approved! You now have access to age-restricted features in participating servers.'
+              ? approvedAsAdult
+                ? '✅ Your age verification has been approved! You now have access to age-restricted features in participating servers.'
+                : '✅ Your age verification has been approved, but the verified date of birth does not confirm that you are 18+. You will not receive access to 18+ restricted features.'
               : `❌ Your age verification was rejected.\n\n**Reason:** ${adminNotes || 'No specific reason provided.'}`,
             color: status === 'approved' ? 0x2ecc71 : 0xe74c3c,
             timestamp: new Date().toISOString()

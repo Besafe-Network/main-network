@@ -26,6 +26,7 @@ export const userSchema = new mongoose.Schema({
   dob: Date,
   ageVerifiedAt: Date,
   vrchatAgeVerified: { type: Boolean, default: false },
+  vrchatAgeVerificationStatus: { type: String, default: '' },
   avatarUrl: String,
   savedAvatarUrl: String,
   vrchatUserId: { type: String, default: "" },
@@ -51,6 +52,7 @@ export const userSchema = new mongoose.Schema({
     unbanReason: String
   }],
   vrchatLastCheckedAt: { type: Date, default: Date.now },
+  vrchatAgeLastCheckedAt: Date,
   favoriteRadios: [{
     stationUuid: { type: String, required: true },
     name: String,
@@ -194,6 +196,8 @@ export const adminSchema = new mongoose.Schema({
   dob: Date,
   ageVerifiedAt: Date,
   vrchatAgeVerified: { type: Boolean, default: false },
+  vrchatAgeVerificationStatus: { type: String, default: '' },
+  vrchatAgeLastCheckedAt: Date,
   dawnchatSettings: {
     safetyBridgeEnabled: { type: Boolean, default: true },
     filterSensitivity: { type: String, default: "balanced" },
@@ -708,6 +712,10 @@ export function isAdultByDob(dob: any): boolean {
   const monthDiff = now.getMonth() - d.getMonth();
   if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < d.getDate())) age--;
   return age >= 18;
+}
+
+export function hasAdultAgeProof(record: any): boolean {
+  return !!record && (isAdultByDob(record.dob) || record.vrchatAgeVerified === true);
 }
 
 export function extractVRChatGroupId(input: string): string {

@@ -1,5 +1,5 @@
 import express from 'express';
-import { escapeRegex, generateTicketAccessToken, hasTicketAccess } from '../../shared/models';
+import { escapeRegex, generateTicketAccessToken, hasAdultAgeProof, hasTicketAccess } from '../../shared/models';
 import { findUserByQuery as sharedFindUserByQuery } from '../user-lookup';
 import { serviceClient } from '../service-client';
 import path from 'path';
@@ -138,8 +138,7 @@ const findUserByQuery = sharedFindUserByQuery;
         await user.save();
       }
 
-      const age = user.dob ? (new Date().getFullYear() - user.dob.getFullYear()) : null;
-      const isAdult = age !== null ? (age > 18 || (age === 18 && (new Date().getMonth() - user.dob.getMonth() >= 0))) : false;
+      const isAdult = hasAdultAgeProof(user);
 
       res.json({
         id: user.id,
@@ -2382,18 +2381,25 @@ const findUserByQuery = sharedFindUserByQuery;
       }
 
       if (typeof isAgeVerified === 'boolean') {
+        let parsedDob: Date | null = null;
+        if (isAgeVerified && dob) {
+          parsedDob = new Date(dob);
+          if (Number.isNaN(parsedDob.getTime()) || parsedDob.getTime() > Date.now()) {
+            return res.status(400).json({ error: 'A valid past date of birth is required when manually verifying age.' });
+          }
+        }
+        if (isAgeVerified && !parsedDob && !targetUser.dob && targetUser.vrchatAgeVerified !== true) {
+          return res.status(400).json({ error: 'Date of birth is required for manual age verification unless the account has confirmed VRChat 18+ verification.' });
+        }
+
         targetUser.isAgeVerified = isAgeVerified;
         if (isAgeVerified) {
           targetUser.ageVerifiedAt = new Date();
-          if (dob) {
-            targetUser.dob = new Date(dob);
-          } else if (!targetUser.dob) {
-            targetUser.dob = new Date('2000-01-01');
-          }
+          if (parsedDob) targetUser.dob = parsedDob;
         } else {
           targetUser.ageVerifiedAt = undefined;
         }
-        changes.push(`Age Verified (18+) = ${isAgeVerified ? 'YES' : 'NO'}`);
+        changes.push(`Age Verification Completed = ${isAgeVerified ? 'YES' : 'NO'}`);
 
         if (targetUser.discordId) {
           await User.findOneAndUpdate(

@@ -1005,6 +1005,44 @@ export interface VRChatUserProfileInfo {
   bio: string;
   tags: string[];
   ageVerified: boolean;
+  ageVerificationStatus: string;
+  ageVerifiedAdult: boolean;
+}
+
+function mergeAgeVerificationState(target: VRChatUserProfileInfo, refreshed: VRChatUserProfileInfo) {
+  target.ageVerified = target.ageVerified || refreshed.ageVerified;
+  target.ageVerificationStatus = refreshed.ageVerificationStatus || target.ageVerificationStatus;
+  target.ageVerifiedAdult = target.ageVerifiedAdult || refreshed.ageVerifiedAdult;
+}
+
+function getVRChatAgeVerificationState(profile: Pick<VRChatUserProfileInfo, 'ageVerified' | 'ageVerificationStatus'>) {
+  const status = String(profile.ageVerificationStatus || '').trim().toLowerCase();
+  return {
+    completed: profile.ageVerified === true,
+    adult: profile.ageVerified === true && (status === '18+' || status === 'plus18'),
+    status: String(profile.ageVerificationStatus || '').trim(),
+  };
+}
+
+function buildVRChatAgeVerificationUpdate(existingRecord: any, profile: Pick<VRChatUserProfileInfo, 'ageVerified' | 'ageVerificationStatus'>, now = new Date()) {
+  const state = getVRChatAgeVerificationState(profile);
+  const set: any = {
+    vrchatAgeVerified: state.adult,
+    vrchatAgeVerificationStatus: state.status || (state.completed ? 'verified' : 'unverified'),
+    vrchatAgeLastCheckedAt: now,
+    updatedAt: now,
+  };
+  const unset: any = {};
+
+  if (state.completed) {
+    set.isAgeVerified = true;
+    if (!existingRecord?.ageVerifiedAt) set.ageVerifiedAt = now;
+  } else if (!existingRecord?.dob) {
+    set.isAgeVerified = false;
+    unset.ageVerifiedAt = 1;
+  }
+
+  return { set, unset, state };
 }
 
 export async function getVRChatUserProfileInfo(vrchatUserId: string): Promise<VRChatUserProfileInfo | null> {
@@ -1030,13 +1068,19 @@ export async function getVRChatUserProfileInfo(vrchatUserId: string): Promise<VR
         .filter((v: any) => typeof v === 'string' && v.trim())
         .join('\n'),
     ].filter((s) => s && s.trim());
+    const state = getVRChatAgeVerificationState({
+      ageVerified: u.ageVerified === true || p?.ageVerified === true || (Array.isArray(u.tags) && u.tags.includes('system_age_verified')),
+      ageVerificationStatus: String(u.ageVerificationStatus || p?.ageVerificationStatus || ''),
+    });
     return {
       vrchatUserId: cleanId,
       displayName: u.displayName || u.username || p?.displayName || null,
       username: u.username || null,
       bio: [...new Set(bioParts)].join('\n'),
       tags: Array.isArray(u.tags) ? u.tags.map(String) : [],
-      ageVerified: u.ageVerified === true || p?.ageVerified === true || (Array.isArray(u.tags) && u.tags.includes('system_age_verified')),
+      ageVerified: state.completed,
+      ageVerificationStatus: state.status,
+      ageVerifiedAdult: state.adult,
     };
   } catch {
     return null;
@@ -1092,18 +1136,36 @@ export async function sendVRChatFriendRequest(vrchatUserId: string): Promise<{ s
 
 export async function isVRChatAgeVerified(vrchatUserId: string): Promise<boolean> {
   const profile = await getVRChatUserProfileInfo(vrchatUserId);
-  return profile?.ageVerified === true;
+  return profile?.ageVerifiedAdult === true;
 }
 
 export async function syncVRChatAgeVerifiedFlag(vrchatUserId: string): Promise<boolean> {
-  const verified = await isVRChatAgeVerified(vrchatUserId);
-  if (!verified) return false;
   const cleanId = String(vrchatUserId || '').trim();
-  await User.updateOne(
-    { $or: [{ vrchatUserId: cleanId }, { 'vrchatAlts.vrchatUserId': cleanId }] },
-    { $set: { isAgeVerified: true, vrchatAgeVerified: true, ageVerifiedAt: new Date(), updatedAt: new Date() } }
-  ).catch(() => null);
-  return true;
+  const profile = await getVRChatUserProfileInfo(cleanId);
+  if (!profile) return false;
+
+  const now = new Date();
+  const users = await User.find({
+    $or: [{ vrchatUserId: cleanId }, { 'vrchatAlts.vrchatUserId': cleanId }]
+  }).catch(() => []);
+  let adult = profile.ageVerifiedAdult === true;
+
+  for (const user of users as any[]) {
+    const { set, unset } = buildVRChatAgeVerificationUpdate(user, profile, now);
+    const update: any = { $set: set };
+    if (Object.keys(unset).length > 0) update.$unset = unset;
+    await User.updateOne({ _id: user._id }, update).catch(() => null);
+  }
+
+  const admins = await Admin.find({ vrchatUserId: cleanId }).catch(() => []);
+  for (const admin of admins as any[]) {
+    const { set, unset } = buildVRChatAgeVerificationUpdate(admin, profile, now);
+    const update: any = { $set: set };
+    if (Object.keys(unset).length > 0) update.$unset = unset;
+    await Admin.updateOne({ _id: admin._id }, update).catch(() => null);
+  }
+
+  return adult;
 }
 
 export async function completeVRChatLinkRequest(options: {
@@ -1116,6 +1178,7 @@ export async function completeVRChatLinkRequest(options: {
   vrchatUserId?: string;
   vrchatUsername?: string;
   ageVerified?: boolean;
+  ageVerifiedAdult?: boolean;
   message?: string;
 }> {
   const discordId = String(options.discordUserId || '').trim();
@@ -1179,7 +1242,7 @@ export async function completeVRChatLinkRequest(options: {
       profile.bio = refreshed.bio || profile.bio;
       profile.displayName = refreshed.displayName || profile.displayName;
       profile.username = refreshed.username || profile.username;
-      profile.ageVerified = profile.ageVerified || refreshed.ageVerified;
+      mergeAgeVerificationState(profile, refreshed);
       bioOk = profile.bio.toUpperCase().includes(String(linkReq.code).toUpperCase());
     }
   }
@@ -1200,20 +1263,19 @@ export async function completeVRChatLinkRequest(options: {
   const reqDiscordId = String(linkReq.discordUserId || discordId || '').trim();
   const reqAdminId = String(linkReq.adminId || adminId || '').trim();
 
+  const now = new Date();
   if (reqDiscordId) {
+    const existingUser = await User.findOne({ id: reqDiscordId }).select('dob ageVerifiedAt').lean().catch(() => null);
+    const ageUpdate = buildVRChatAgeVerificationUpdate(existingUser, profile, now);
     const discordUserUpdate: any = {
       $set: {
         vrchatUserId: targetId,
         vrchatUsername: displayName,
-        vrchatAgeVerified: profile.ageVerified === true,
-        updatedAt: new Date(),
+        ...ageUpdate.set,
       },
       $setOnInsert: { id: reqDiscordId, username: '', reputation: 0, warnings: [] },
     };
-    if (profile.ageVerified) {
-      discordUserUpdate.$set.isAgeVerified = true;
-      discordUserUpdate.$set.ageVerifiedAt = new Date();
-    }
+    if (Object.keys(ageUpdate.unset).length > 0) discordUserUpdate.$unset = ageUpdate.unset;
     await User.findOneAndUpdate(
       { id: reqDiscordId },
       discordUserUpdate,
@@ -1228,43 +1290,40 @@ export async function completeVRChatLinkRequest(options: {
   }
 
   if (reqAdminId) {
+    const existingAdmin = await Admin.findById(reqAdminId).select('dob ageVerifiedAt discordId').lean().catch(() => null);
+    const adminAgeUpdate = buildVRChatAgeVerificationUpdate(existingAdmin, profile, now);
     const adminUpdate: any = {
       $set: {
         vrchatUserId: targetId,
         vrchatUsername: displayName,
-        vrchatAgeVerified: profile.ageVerified === true,
-        updatedAt: new Date(),
+        ...adminAgeUpdate.set,
       },
     };
-    if (profile.ageVerified) {
-      adminUpdate.$set.isAgeVerified = true;
-      adminUpdate.$set.ageVerifiedAt = new Date();
-    }
+    if (Object.keys(adminAgeUpdate.unset).length > 0) adminUpdate.$unset = adminAgeUpdate.unset;
     await Admin.findByIdAndUpdate(reqAdminId, adminUpdate).catch(() => null);
+
     // If the admin also has a linked Discord ID, mirror the VRChat link onto the User doc
-    const adminDoc = await Admin.findById(reqAdminId).select('discordId').catch(() => null);
-    if (adminDoc?.discordId) {
+    if (existingAdmin?.discordId) {
+      const existingMirror = await User.findOne({ id: existingAdmin.discordId }).select('dob ageVerifiedAt').lean().catch(() => null);
+      const mirrorAgeUpdate = buildVRChatAgeVerificationUpdate(existingMirror, profile, now);
       const mirrorUpdate: any = {
         $set: {
           vrchatUserId: targetId,
           vrchatUsername: displayName,
-          vrchatAgeVerified: profile.ageVerified === true,
-          updatedAt: new Date(),
+          ...mirrorAgeUpdate.set,
         },
       };
-      if (profile.ageVerified) {
-        mirrorUpdate.$set.isAgeVerified = true;
-        mirrorUpdate.$set.ageVerifiedAt = new Date();
-      }
+      if (Object.keys(mirrorAgeUpdate.unset).length > 0) mirrorUpdate.$unset = mirrorAgeUpdate.unset;
       await User.findOneAndUpdate(
-        { id: adminDoc.discordId },
+        { id: existingAdmin.discordId },
         mirrorUpdate
       ).catch(() => null);
     }
   }
 
-  // Auto-sync age verification flag from VRChat system tag
-  const ageVerified = profile.ageVerified === true || (await syncVRChatAgeVerifiedFlag(targetId));
+  const ageVerificationState = getVRChatAgeVerificationState(profile);
+  const ageVerified = ageVerificationState.completed;
+  const ageVerifiedAdult = ageVerificationState.adult;
 
   linkReq.status = 'completed';
   linkReq.updatedAt = new Date();
@@ -1278,7 +1337,7 @@ export async function completeVRChatLinkRequest(options: {
     action: 'VRCHAT_ACCOUNT_LINKED',
     adminId: reqDiscordId || reqAdminId || 'unknown',
     targetId: reqDiscordId || reqAdminId || 'unknown',
-    details: `Verified VRChat link for ${displayName} (${targetId}).${reqAdminId ? ' Via web dashboard.' : ''} Age verified via VRChat tag: ${ageVerified}.`,
+    details: `Verified VRChat link for ${displayName} (${targetId}).${reqAdminId ? ' Via web dashboard.' : ''} VRChat age verification completed: ${ageVerified}. Confirmed 18+: ${ageVerifiedAdult}.`,
   }).save().catch(() => null);
 
   return {
@@ -1286,7 +1345,8 @@ export async function completeVRChatLinkRequest(options: {
     vrchatUserId: targetId,
     vrchatUsername: displayName,
     ageVerified,
-    message: `Linked **${displayName}** (\`${targetId}\`)${ageVerified ? ' — 🎂 age verification synced from VRChat' : ''}`,
+    ageVerifiedAdult,
+    message: `Linked **${displayName}** (\`${targetId}\`)${ageVerifiedAdult ? ' — 🎂 18+ age verification synced from VRChat' : ageVerified ? ' — VRChat age verification completed, but 18+ status is not public' : ''}`,
   };
 }
 

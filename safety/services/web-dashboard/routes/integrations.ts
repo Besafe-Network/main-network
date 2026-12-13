@@ -1,5 +1,5 @@
 import express from 'express';
-import { escapeRegex, toHttpUrlOrEmpty } from '../../shared/models';
+import { escapeRegex, hasAdultAgeProof, toHttpUrlOrEmpty } from '../../shared/models';
 import { serviceClient } from '../service-client';
 import path from 'path';
 import fs from 'fs';
@@ -504,24 +504,24 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
       let isVerified = false;
       let dobDate: Date | null = null;
+      const verificationRecords = [
+        admin?.isAgeVerified ? admin : null,
+        user?.isAgeVerified ? user : null,
+        approvedReq || null,
+      ].filter(Boolean);
 
-      if (admin && admin.isAgeVerified) {
-        isVerified = true;
-        dobDate = admin.dob || null;
-      } else if (user && user.isAgeVerified) {
-        isVerified = true;
-        dobDate = user.dob || null;
-      } else if (approvedReq) {
-        isVerified = true;
-        dobDate = approvedReq.dob || null;
-      }
+      isVerified = verificationRecords.some((record: any) => hasAdultAgeProof(record));
+      dobDate = (verificationRecords.find((record: any) => hasAdultAgeProof(record) && record.dob) as any)?.dob || null;
 
       // Check if email matches an already verified Discord user and auto-verify
       if (!isVerified) {
         const autoMatch = await checkAndAutoVerifyFromDiscord({ email });
         if (autoMatch) {
-          isVerified = true;
-          dobDate = autoMatch.dob || null;
+          isVerified = hasAdultAgeProof({
+            dob: autoMatch.dob,
+            vrchatAgeVerified: autoMatch.verifiedDiscordUser?.vrchatAgeVerified,
+          });
+          dobDate = isVerified ? autoMatch.dob || null : null;
         }
       }
 
@@ -622,14 +622,22 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         status: 'approved'
       }).sort({ updatedAt: -1 });
 
-      let isVerified = Boolean((admin && admin.isAgeVerified) || (user && user.isAgeVerified) || approvedReq);
-      let dobDate = admin?.dob || user?.dob || approvedReq?.dob || null;
+      const verificationRecords = [
+        admin?.isAgeVerified ? admin : null,
+        user?.isAgeVerified ? user : null,
+        approvedReq || null,
+      ].filter(Boolean);
+      let isVerified = verificationRecords.some((record: any) => hasAdultAgeProof(record));
+      let dobDate = (verificationRecords.find((record: any) => hasAdultAgeProof(record) && record.dob) as any)?.dob || null;
 
       if (!isVerified) {
         const autoMatch = await checkAndAutoVerifyFromDiscord({ email: String(email).trim().toLowerCase() });
         if (autoMatch) {
-          isVerified = true;
-          dobDate = autoMatch.dob || null;
+          isVerified = hasAdultAgeProof({
+            dob: autoMatch.dob,
+            vrchatAgeVerified: autoMatch.verifiedDiscordUser?.vrchatAgeVerified,
+          });
+          dobDate = isVerified ? autoMatch.dob || null : null;
         }
       }
 
@@ -2014,7 +2022,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         });
         if (autoMatch) {
           admin.isAgeVerified = true;
-          admin.dob = autoMatch.dob;
+          if (autoMatch.dob) admin.dob = autoMatch.dob;
           admin.ageVerifiedAt = autoMatch.ageVerifiedAt;
           if (autoMatch.discordId && !admin.discordId) {
             admin.discordId = autoMatch.discordId;
@@ -2222,6 +2230,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
           vrchatUserId: result.vrchatUserId,
           vrchatUsername: result.vrchatUsername,
           ageVerified: result.ageVerified === true,
+          ageVerifiedAdult: result.ageVerifiedAdult === true,
           message: result.message || 'VRChat identity connected!',
         });
       }

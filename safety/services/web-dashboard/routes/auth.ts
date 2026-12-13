@@ -181,7 +181,7 @@ export function registerAuthRoutes(app: express.Express, context: any) {
       });
       if (match) {
         adminUser.isAgeVerified = true;
-        adminUser.dob = match.dob;
+        if (match.dob) adminUser.dob = match.dob;
         adminUser.ageVerifiedAt = match.ageVerifiedAt;
         if (match.discordId && !adminUser.discordId) {
           adminUser.discordId = match.discordId;
@@ -588,7 +588,7 @@ export function registerAuthRoutes(app: express.Express, context: any) {
         });
 
         if (autoMatch) {
-          const matchedDob = autoMatch.dob || (dob ? new Date(dob) : new Date('2000-01-01'));
+          const matchedDob = autoMatch.dob || (dob ? new Date(dob) : null);
           const request = new VerificationRequest({
             userId: String(accountDiscordId || autoMatch.discordId || adminUser._id.toString()).trim(),
             username: adminUser.displayName || adminUser.username || '',
