@@ -408,6 +408,9 @@ export function registerAuthRoutes(app: express.Express, context: any) {
 
   app.post('/api/auth/reset-password', async (req, res) => {
     const { token, password } = req.body;
+    if (typeof token !== 'string' || !token || typeof password !== 'string' || !password) {
+      return res.status(400).json({ error: 'Reset token and new password are required.' });
+    }
     const admin = await Admin.findOne({
       resetPasswordToken: token,
       resetPasswordExpires: { $gt: new Date() }

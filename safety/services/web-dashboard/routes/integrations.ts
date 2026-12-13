@@ -442,7 +442,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       apiToken = req.body?.token || req.query?.token || req.query?.apiKey;
     }
 
-    if (!apiToken) {
+    if (typeof apiToken !== 'string' || !apiToken.trim()) {
       return res.status(401).json({
         error: 'API token required. Provide via x-api-key header or Authorization: Bearer <token>'
       });
