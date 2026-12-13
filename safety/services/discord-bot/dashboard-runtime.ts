@@ -1172,7 +1172,6 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
       if (existingClient) {
         console.log(`[Custom Bot Manager] Destroying custom bot for guild ${guildId} on Shard #${shardConfig?.shardId ?? 0} (owned by another shard).`);
         try {
-          const _ti = (existingClient as any)._topggInterval; if (_ti) clearInterval(_ti);
           existingClient.destroy();
         } catch (e) {}
         customBotsMap.delete(guildId);
@@ -1184,13 +1183,11 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
 
     const isEnabled = !!settings.customBotEnabled;
     const token = (settings.customBotToken || '').trim();
-    const topggToken = (settings.customBotTopggToken || '').trim();
 
     if (!isEnabled || !token) {
       if (existingClient) {
         console.log(`[Custom Bot Manager] Destroying custom bot for guild ${guildId} (disabled or empty token).`);
         try {
-          const _ti = (existingClient as any)._topggInterval; if (_ti) clearInterval(_ti);
           existingClient.destroy();
         } catch (e) {}
         customBotsMap.delete(guildId);
@@ -1199,7 +1196,6 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
     }
 
     if (existingClient && (existingClient as any)._botToken === token) {
-      (existingClient as any)._topggToken = topggToken;
       if (existingClient.isReady() && existingClient.user) {
         const botStatus = (settings.customBotStatus || 'online') as any;
         const actType = getActivityTypeEnum(settings.customBotActivityType);
@@ -1222,7 +1218,6 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
 
     if (existingClient) {
       try {
-        const _ti = (existingClient as any)._topggInterval; if (_ti) clearInterval(_ti);
         existingClient.destroy();
       } catch (e) {}
       customBotsMap.delete(guildId);
@@ -1242,7 +1237,6 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
     });
 
     (customClient as any)._botToken = token;
-    (customClient as any)._topggToken = topggToken;
 
     attachDiscordBotHandlers(customClient);
 
@@ -1279,20 +1273,6 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
       } catch (cmdErr: any) {
         console.error(`[Custom Bot Manager] Failed to register slash commands for guild ${guildId}:`, cmdErr.message);
       }
-
-      // Report this custom bot's server count to top.gg using its Top.gg API token
-      // (from the bot's top.gg dashboard — not the Discord bot token). Skipped if unset.
-      const postCustomTopgg = async () => {
-        const tgToken = (customClient as any)._topggToken || '';
-        if (!tgToken) return;
-        await postTopggStats(customClient, tgToken, customClient.guilds.cache.size, 1, `custom bot ${customClient.user?.tag || guildId}`);
-      };
-      void postCustomTopgg();
-      const topggInterval = setInterval(() => {
-        if (customClient.isReady()) void postCustomTopgg();
-      }, 30 * 60 * 1000);
-      (topggInterval as any).unref?.();
-      (customClient as any)._topggInterval = topggInterval;
     });
 
     customClient.on('error', (err) => {
@@ -2714,7 +2694,7 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
       }
 
       if (commandName === 'vote') {
-        const botId = targetClient.user?.id || client.user?.id || process.env.DISCORD_CLIENT_ID || '';
+        const botId = client.user?.id || process.env.DISCORD_CLIENT_ID || '';
         const voteUrl = botId ? `https://top.gg/bot/${botId}/vote` : 'https://top.gg';
         return interaction.reply({
           content: `🗳️ **Support BeSafe Network!**\nVoting helps keep the bots online and the banlist growing.\n\n👉 **[Vote on top.gg](${voteUrl})**\nYou can vote once every 12 hours — thank you!`,
