@@ -5931,7 +5931,12 @@ export default function Dashboard() {
                     <div key={req._id} className="py-4 space-y-3">
                       <div className="flex justify-between items-start">
                         <div>
-                          <p className="font-bold text-sm tracking-tight">{req.botName || req.applicationName || 'Unknown Platform'}</p>
+                          <p className="font-bold text-sm tracking-tight flex items-center gap-2">
+                            {req.botName || req.applicationName || 'Unknown Platform'}
+                            <span className={`font-mono text-[9px] px-1.5 py-0.5 rounded font-bold uppercase ${(req.requestedScope || 'write') === 'write' ? 'bg-rose-100 text-rose-700' : 'bg-sky-100 text-sky-700'}`}>
+                              {(req.requestedScope || 'write') === 'write' ? 'Read/Write' : 'Read-Only'}
+                            </span>
+                          </p>
                           <span className="font-mono text-[9px] text-zinc-400 block mt-0.5">Applicant: {req.botId || req.discordId} | Email: {req.developerEmail || req.contactEmail}</span>
                         </div>
                         <div className="flex gap-2">

@@ -5,3 +5,4 @@ besafe-network-unsharded
 /.forgejo
 /public
 safety/nul
+/besafejs

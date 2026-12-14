@@ -129,7 +129,7 @@ const findUserByQuery = sharedFindUserByQuery;
   // ==========================================
 
   // 1. Get User Profile & Reputation Profile
-  app.get(['/api/v1/public/user/:userId', '/api/user/:userId'], async (req, res) => {
+  app.get('/api/user/:userId', async (req, res) => {
     try {
       const rawInput = req.params.userId || '';
       const { user: foundUser, cleaned } = await findUserByQuery(rawInput);
@@ -188,7 +188,7 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   // 2. Comprehensive Security & Ban Threat Check
-  app.get(['/api/v1/public/check/:userId', '/api/check/:userId'], async (req, res) => {
+  app.get('/api/check/:userId', async (req, res) => {
     try {
       const rawInput = req.params.userId || '';
       const { user: foundUser, banCase, cleaned } = await findUserByQuery(rawInput);
@@ -341,7 +341,7 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   // 3. User Reputation & Trust Breakdown
-  app.get(['/api/v1/public/reputation/:userId', '/api/reputation/:userId'], async (req, res) => {
+  app.get('/api/reputation/:userId', async (req, res) => {
     try {
       const rawInput = req.params.userId || '';
       const { user: foundUser } = await findUserByQuery(rawInput);
@@ -387,7 +387,7 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   // 4. Cross-Platform Subject Lookup
-  app.get(['/api/v1/public/lookup/:query', '/api/lookup/:query'], async (req, res) => {
+  app.get('/api/lookup/:query', async (req, res) => {
     try {
       const q = (req.params.query || '').trim();
       if (!q) return res.json({ count: 0, results: [] });
@@ -442,7 +442,7 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   // 5. Watchlist & Dangerous People Feed
-  app.get(['/api/v1/public/watchlist', '/api/public/watchlist', '/api/public/dangerous'], async (req, res) => {
+  app.get(['/api/public/watchlist', '/api/public/dangerous'], async (req, res) => {
     try {
       const limit = Math.min(parseInt(req.query.limit as string) || 50, 1000);
       const severity = req.query.severity as string;
@@ -605,15 +605,6 @@ const findUserByQuery = sharedFindUserByQuery;
 
       const combined = [...formattedCases, ...formattedUsers.filter(Boolean)].slice(0, limit);
 
-      // If calling /api/v1/public/watchlist, return enveloped JSON
-      if (req.path.startsWith('/api/v1')) {
-        return res.json({
-          count: combined.length,
-          entries: combined
-        });
-      }
-      
-      // Legacy routes return raw list
       res.json(combined);
     } catch (e) {
       res.status(500).json({ error: 'Failed to fetch watchlist' });
@@ -621,9 +612,9 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   // 6. Watchlist Individual Threat Dossier
-  app.get(['/api/v1/public/watchlist/:userId', '/api/public/dangerous/:id'], async (req, res) => {
+  app.get('/api/public/dangerous/:id', async (req, res) => {
     try {
-      const id = req.params.userId || req.params.id;
+      const id = req.params.id;
       const { user, banCase } = await findUserByQuery(id);
       
       if (banCase && banCase.isDangerous) {
@@ -761,7 +752,7 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   // 7. Public Incident Report Submission
-  app.post(['/api/v1/public/report', '/api/public/report'], submissionLimiter, async (req, res) => {
+  app.post('/api/public/report', submissionLimiter, async (req, res) => {
     try {
       const { targetUserId, reason, evidence, reporterUserId, reporterEmail, vrchatUsername, vrchatAccount, customBanlistId } = req.body;
       if (!targetUserId || !reason) {
@@ -797,7 +788,7 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   // 8. Public Ban Appeal Submission
-  app.post(['/api/v1/public/appeal', '/api/appeal'], submissionLimiter, async (req, res) => {
+  app.post('/api/appeal', submissionLimiter, async (req, res) => {
     try {
       const { userId, email, reason, vrchatAccount, evidence } = req.body;
       if (!userId || !email || !reason) {
@@ -829,7 +820,7 @@ const findUserByQuery = sharedFindUserByQuery;
 
   // 9. Public Appeal Status Check — requires the appeal's access token so
   // arbitrary observers cannot enumerate who has appealed or read staff notes.
-  app.get(['/api/v1/public/appeal-status/:userId', '/api/appeal/status/:userId'], async (req, res) => {
+  app.get('/api/appeal/status/:userId', async (req, res) => {
     try {
       const userId = (req.params.userId || '').trim();
       const latestAppeal = await Appeal.findOne({ userId }).select('+accessToken').sort({ createdAt: -1 });
@@ -857,7 +848,7 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   // Public stats endpoint
-  app.get(['/api/public/stats', '/api/v1/public/stats', '/api/stats'], async (req, res) => {
+  app.get(['/api/public/stats', '/api/stats'], async (req, res) => {
     try {
       const [activeBanCases, activeBanCasesDocs, guildCount, trustedUserCount, totalUsersInDb] = await Promise.all([
         BanCase.find({ status: 'active' }).lean(),

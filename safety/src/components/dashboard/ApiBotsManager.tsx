@@ -514,7 +514,7 @@ export default function ApiBotsManager() {
                 <label className="block text-[10px] uppercase font-bold text-zinc-400 mb-1">How This Bot Uses BeSafe API</label>
                 <input
                   type="text"
-                  placeholder="e.g. Queries GET /api/v1/public/check on guild member join..."
+                  placeholder="e.g. Queries GET /api/v2/users/:id/check on guild member join..."
                   value={formUsageDetails}
                   onChange={(e) => setFormUsageDetails(e.target.value)}
                   className="w-full px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-xl text-white focus:outline-none focus:border-purple-500"

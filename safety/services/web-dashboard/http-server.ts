@@ -9,6 +9,7 @@ import { registerDirectoryRoutes } from './routes/directory';
 import { registerIntegrationsRoutes } from './routes/integrations';
 import { registerPublicRoutes } from './routes/public';
 import { registerBanCasesRoutes } from './routes/ban-cases';
+import { registerApiV2Routes } from './routes/api-v2';
 
 function escapeAttribute(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({
@@ -40,6 +41,7 @@ export async function startDashboardHttpServer(app: express.Express, context: an
   registerIntegrationsRoutes(app, routeContext);
   registerPublicRoutes(app, routeContext);
   registerBanCasesRoutes(app, routeContext);
+  registerApiV2Routes(app, routeContext);
 
   app.all('/api/*', (_req, res) => res.status(404).json({ error: 'API route not found' }));
 

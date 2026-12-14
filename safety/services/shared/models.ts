@@ -509,6 +509,7 @@ export const apiKeyRequestSchema = new mongoose.Schema({
   serverCount: { type: Number, required: true },
   developerEmail: { type: String, required: true },
   purpose: { type: String, required: true },
+  requestedScope: { type: String, enum: ['read', 'write'], default: 'write' },
   status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
   createdAt: { type: Date, default: Date.now }
 });
@@ -524,6 +525,9 @@ export const apiKeySchema = new mongoose.Schema({
   botName: { type: String, required: true },
   botId: { type: String, required: true },
   ownerEmail: String,
+  // 'read' keys may only call read-only endpoints; 'write' keys may also mutate.
+  // Legacy keys created before scopes existed have no value and are treated as 'write'.
+  scope: { type: String, enum: ['read', 'write'], default: 'write' },
   isRevoked: { type: Boolean, default: false },
   revocationReason: String,
   revokedAt: Date,
