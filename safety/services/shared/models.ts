@@ -153,7 +153,10 @@ export function generateTicketAccessToken(): string {
 
 export function hasTicketAccess(ticket: any, token: unknown): boolean {
   if (!ticket) return false;
-  if (!ticket.accessToken) return true; // legacy tickets created before access tokens existed
+  // Tickets without an access token (created before tokens existed) are not
+  // publicly accessible at all — staff can still view them via admin routes,
+  // and a fresh token is minted when staff next message the ticket.
+  if (!ticket.accessToken) return false;
   if (typeof token !== 'string' || !token) return false;
   const expected = Buffer.from(String(ticket.accessToken));
   const provided = Buffer.from(token);
@@ -465,7 +468,10 @@ export const verificationRequestSchema = new mongoose.Schema({
 // --- Enterprise Endpoint & Verification Log ---
 export const enterpriseEndpointSchema = new mongoose.Schema({
   name: { type: String, required: true },
-  apiKey: { type: String, required: true, unique: true, index: true },
+  // Plaintext keys are never stored for new endpoints — see apiKeySchema.
+  apiKey: { type: String, unique: true, sparse: true },
+  keyHash: { type: String, unique: true, sparse: true, index: true },
+  keyPrefix: String,
   webhookUrl: { type: String, required: true },
   developerEmail: { type: String, required: true, index: true },
   description: { type: String, default: "" },
@@ -508,7 +514,13 @@ export const apiKeyRequestSchema = new mongoose.Schema({
 });
 
 export const apiKeySchema = new mongoose.Schema({
-  key: { type: String, required: true, unique: true },
+  // Plaintext keys are never stored for new entries — only a SHA-256 hash and
+  // a display prefix. `key` remains as a legacy field for pre-hashing entries
+  // and is migrated away on first use. Sparse unique indexes allow multiple
+  // documents to lack these fields.
+  key: { type: String, unique: true, sparse: true },
+  keyHash: { type: String, unique: true, sparse: true, index: true },
+  keyPrefix: String,
   botName: { type: String, required: true },
   botId: { type: String, required: true },
   ownerEmail: String,

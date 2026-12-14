@@ -1,4 +1,5 @@
 import express from 'express';
+import helmet from 'helmet';
 import { createServer } from 'node:http';
 import path from 'path';
 import fs from 'fs';
@@ -68,6 +69,9 @@ import {
   isValidVRChatUserId,
 } from './services/shared/models';
 import { restoreGuildBackup } from './services/web-dashboard/backup-restore';
+import { randomNumericCode, migratePlaintextApiKeys } from './services/shared/crypto-utils';
+import { mongoSanitizeMiddleware } from './services/shared/mongo-sanitize';
+import { getJwtSecret } from './services/shared/jwt-secret';
 import { notifyAdmins, sendMail } from './services/shared/email';
 import { registerSystemRoutes } from './services/web-dashboard/system-routes';
 import { registerAuthRoutes } from './services/web-dashboard/routes/auth';
@@ -128,10 +132,18 @@ async function startServer() {
       console.error('[Security] JWT_SECRET must be set in production. Refusing to start with the insecure default.');
       process.exit(1);
     }
-    console.warn('[Security] JWT_SECRET is not set; using an insecure development default.');
+    console.warn('[Security] JWT_SECRET is not set; an ephemeral random secret will be used for development. Sessions will not persist across restarts.');
   }
 
   const app = express();
+
+  // Security headers. CSP is disabled because the OAuth completion page and
+  // parts of the SPA rely on inline scripts/styles; COEP is disabled because
+  // the UI embeds cross-origin avatars/images (Discord CDN, VRChat CDN).
+  app.use(helmet({
+    contentSecurityPolicy: false,
+    crossOriginEmbedderPolicy: false,
+  }));
   // Determine port: prioritize CLI args (--port <number>), DEFAULT_APP_PORT, or fallback to 3000
   // Note: Ignore PORT=8080 because port 8080 is reserved for Nginx ingress proxy in this environment
   let PORT = 3000;
@@ -157,6 +169,7 @@ async function startServer() {
         connectTimeoutMS: 5000,
       });
       console.log('Connected to MongoDB');
+      migratePlaintextApiKeys(ApiKey, EnterpriseEndpoint).catch(() => {});
       // Migrate any legacy base64 image strings to local image files
       // Clean up any previously saved watchlist avatars
       cleanupSavedWatchlistAvatars().catch(() => {});
@@ -167,8 +180,13 @@ async function startServer() {
     console.warn('MONGODB_URI not found in environment variables.');
   }
 
+  // Behind nginx ingress in production — trust one proxy hop so rate
+  // limiting and logging see the real client IP from X-Forwarded-For.
+  app.set('trust proxy', 1);
+
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ limit: '50mb', extended: true }));
+  app.use(mongoSanitizeMiddleware);
 
   registerSystemRoutes(app, serviceName, PORT);
 
@@ -180,16 +198,16 @@ async function startServer() {
   });
 
   // --- Auth Middleware ---
+  // Note: JWTs are only accepted via the Authorization header. Accepting them
+  // in query strings leaks credentials into logs, browser history, and Referer
+  // headers, so that fallback is intentionally not provided.
   const authenticateToken = (req: any, res: any, next: any) => {
     const authHeader = req.headers['authorization'];
-    let token = authHeader && authHeader.split(' ')[1];
-    if (!token && req.query.token) {
-      token = req.query.token as string;
-    }
+    const token = authHeader && authHeader.split(' ')[1];
 
     if (!token) return res.status(401).json({ error: 'Authentication token required. Please sign in.' });
 
-    jwt.verify(token, process.env.JWT_SECRET || 'secret', async (err: any, user: any) => {
+    jwt.verify(token, getJwtSecret(), async (err: any, user: any) => {
       if (err) return res.status(403).json({ error: 'Session expired or invalid token. Please sign in again.' });
       try {
         if (user?.id) {
@@ -213,12 +231,9 @@ async function startServer() {
 
   const optionalAuth = (req: any, res: any, next: any) => {
     const authHeader = req.headers['authorization'];
-    let token = authHeader && authHeader.split(' ')[1];
-    if (!token && req.query.token) {
-      token = req.query.token as string;
-    }
+    const token = authHeader && authHeader.split(' ')[1];
     if (token) {
-      jwt.verify(token, process.env.JWT_SECRET || 'secret', (err: any, user: any) => {
+      jwt.verify(token, getJwtSecret(), (err: any, user: any) => {
         if (!err && user) {
           req.user = user;
         }
@@ -382,7 +397,7 @@ async function startServer() {
         });
       }
 
-      const nextNum = 'CASE-' + Math.floor(1000 + Math.random() * 9000);
+      const nextNum = 'CASE-' + randomNumericCode(1000, 9999);
       const newCase = new BanCase({
         caseNumber: nextNum,
         title: user.username ? `Legacy Ban - ${user.username}` : `Legacy Ban #${user.id}`,
@@ -438,7 +453,7 @@ async function startServer() {
 
     const isNew = !caseDoc;
     if (!caseDoc) {
-      const nextNum = 'CASE-' + Math.floor(1000 + Math.random() * 9000);
+      const nextNum = 'CASE-' + randomNumericCode(1000, 9999);
       caseDoc = new BanCase({
         caseNumber: params.caseNumber || nextNum,
         title: params.title || `Ban Case ${params.caseNumber || nextNum}`,

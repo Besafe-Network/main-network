@@ -21,8 +21,6 @@ import {
   Edit3, 
   History, 
   ArrowRight,
-  Eye,
-  EyeOff,
   Server,
   Zap,
   Activity,
@@ -33,7 +31,9 @@ import { Link } from 'react-router-dom';
 interface EnterpriseEndpointItem {
   _id: string;
   name: string;
-  apiKey: string;
+  /** Only present in the creation response — stored endpoints never expose the plaintext key. */
+  apiKey?: string;
+  keyPrefix?: string;
   webhookUrl: string;
   developerEmail: string;
   description?: string;
@@ -66,7 +66,6 @@ export default function DeveloperPortal() {
   const [endpoints, setEndpoints] = useState<EnterpriseEndpointItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [filterEmail, setFilterEmail] = useState('');
-  const [revealedKeys, setRevealedKeys] = useState<{ [id: string]: boolean }>({});
   const [copiedText, setCopiedText] = useState<string | null>(null);
 
   // New endpoint modal / form state
@@ -133,9 +132,6 @@ export default function DeveloperPortal() {
       if (res.ok) {
         const data = await res.json();
         setEndpoints(Array.isArray(data) ? data : []);
-        if (Array.isArray(data) && data.length > 0 && !testToken) {
-          setTestToken(data[0].apiKey);
-        }
       }
     } catch (e) {
       console.error('Failed to load endpoints:', e);
@@ -160,10 +156,6 @@ export default function DeveloperPortal() {
     navigator.clipboard.writeText(text);
     setCopiedText(id);
     setTimeout(() => setCopiedText(null), 2000);
-  };
-
-  const toggleKeyVisibility = (id: string) => {
-    setRevealedKeys(prev => ({ ...prev, [id]: !prev[id] }));
   };
 
   // Create new endpoint
@@ -197,7 +189,7 @@ export default function DeveloperPortal() {
       localStorage.setItem('dev_portal_email', ownerEmail);
       setFilterEmail(ownerEmail);
       setNewlyCreatedEndpoint(data.endpoint);
-      setTestToken(data.endpoint.apiKey);
+      if (data.endpoint?.apiKey) setTestToken(data.endpoint.apiKey);
       loadEndpoints(ownerEmail);
     } catch (err: any) {
       setFormError(err.message || 'An error occurred while creating endpoint.');
@@ -277,7 +269,7 @@ export default function DeveloperPortal() {
     setTestResult(null);
 
     try {
-      const token = testToken.trim() || (endpoints[0]?.apiKey || '');
+      const token = testToken.trim();
       const bodyPayload: any = {
         mail: testEmail.trim(),
         userid: testUserId.trim() || undefined
@@ -326,7 +318,7 @@ export default function DeveloperPortal() {
     }
   };
 
-  const sampleApiKey = endpoints[0]?.apiKey || 'ent_live_9a7b8c2d1e0f3456';
+  const sampleApiKey = 'ent_live_9a7b8c2d1e0f3456';
   const sampleWebhook = endpoints[0]?.webhookUrl || 'https://yourwebsite.com/api/age-verify-callback';
 
   const codeSnippets = {
@@ -581,7 +573,6 @@ func main() {
         ) : (
           <div className="space-y-4">
             {endpoints.map((ep) => {
-              const isRevealed = revealedKeys[ep._id];
               const isPinging = testingPingId === ep._id;
               const pingStatus = pingResult[ep._id];
 
@@ -640,22 +631,11 @@ func main() {
                         </span>
                         <div className="flex items-center gap-1 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 px-2 py-0.5">
                           <code className="text-xs font-mono text-zinc-800 dark:text-zinc-200">
-                            {isRevealed ? ep.apiKey : `${ep.apiKey.substring(0, 10)}••••••••••••••••`}
+                            {`${ep.keyPrefix || 'ent_live_'}••••••••••••••••`}
                           </code>
-                          <button
-                            onClick={() => toggleKeyVisibility(ep._id)}
-                            className="p-1 text-zinc-500 hover:text-zinc-900 dark:hover:text-white"
-                            title={isRevealed ? 'Hide Token' : 'Reveal Token'}
-                          >
-                            {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                          </button>
-                          <button
-                            onClick={() => handleCopy(ep.apiKey, `key_${ep._id}`)}
-                            className="p-1 text-zinc-500 hover:text-indigo-600"
-                            title="Copy API Token"
-                          >
-                            {copiedText === `key_${ep._id}` ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                          </button>
+                          <span className="text-[10px] font-mono text-zinc-400 uppercase ml-1" title="For security, the full API token is only shown once at creation time.">
+                            shown once at creation
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -703,7 +683,6 @@ func main() {
 
                         <button
                           onClick={() => {
-                            setTestToken(ep.apiKey);
                             const el = document.getElementById('interactive-tester');
                             if (el) el.scrollIntoView({ behavior: 'smooth' });
                           }}

@@ -13,6 +13,8 @@ import { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerSt
 import * as EmailTemplates from '../../../emailService';
 import geoip from 'geoip-lite';
 import { sendEnterpriseAgeVerifyCallback } from '../enterprise-utils';
+import { getJwtSecret } from '../../shared/jwt-secret';
+import { loginLimiter, passwordResetLimiter, verificationLimiter, submissionLimiter, setupLimiter } from '../../shared/rate-limit';
 import { invalidateMailConfigCache, sendTestEmail } from '../../shared/email';
 
 export function registerAuthRoutes(app: express.Express, context: any) {
@@ -151,7 +153,7 @@ export function registerAuthRoutes(app: express.Express, context: any) {
 // --- API Routes ---
 
   // Admin Auth Routes
-  app.post('/api/auth/login', async (req, res) => {
+  app.post('/api/auth/login', loginLimiter, async (req, res) => {
     const { username, password } = req.body;
     if (!username || !password) return res.status(400).json({ error: 'Username or email and password required' });
 
@@ -190,7 +192,7 @@ export function registerAuthRoutes(app: express.Express, context: any) {
       }
     }
 
-    const token = jwt.sign({ id: adminUser._id, username: adminUser.username, role: adminUser.role }, process.env.JWT_SECRET || 'secret', { expiresIn: '24h' });
+    const token = jwt.sign({ id: adminUser._id, username: adminUser.username, role: adminUser.role }, getJwtSecret(), { expiresIn: '24h' });
     res.json({ token, username: adminUser.username, role: adminUser.role, isAgeVerified: adminUser.isAgeVerified });
   });
 
@@ -230,6 +232,19 @@ export function registerAuthRoutes(app: express.Express, context: any) {
     }
   });
 
+  const OAUTH_NONCE_COOKIE = 'besafe_oauth_nonce';
+
+  const setOAuthNonceCookie = (res: express.Response, nonce: string) => {
+    const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+    res.setHeader('Set-Cookie', `${OAUTH_NONCE_COOKIE}=${nonce}; HttpOnly; Path=/; Max-Age=600; SameSite=Lax${secure}`);
+  };
+
+  const readOAuthNonceCookie = (req: express.Request): string => {
+    const header = req.headers.cookie || '';
+    const match = header.match(new RegExp(`(?:^|;\\s*)${OAUTH_NONCE_COOKIE}=([^;]+)`));
+    return match ? match[1] : '';
+  };
+
   app.get('/api/auth/discord', (req, res) => {
     const clientId = process.env.DISCORD_CLIENT_ID;
     const clientSecret = process.env.DISCORD_CLIENT_SECRET;
@@ -239,11 +254,13 @@ export function registerAuthRoutes(app: express.Express, context: any) {
       });
     }
 
+    const nonce = cryptoNode.randomBytes(16).toString('hex');
     const state = jwt.sign(
-      { purpose: 'discord-oauth', nonce: cryptoNode.randomBytes(16).toString('hex') },
-      process.env.JWT_SECRET || 'secret',
+      { purpose: 'discord-oauth', nonce },
+      getJwtSecret(),
       { expiresIn: '10m' }
     );
+    setOAuthNonceCookie(res, nonce);
     const params = new URLSearchParams({
       client_id: clientId,
       redirect_uri: discordOAuthRedirectUri(req),
@@ -275,10 +292,18 @@ export function registerAuthRoutes(app: express.Express, context: any) {
         });
       }
 
-      const jwtSecret = process.env.JWT_SECRET || 'secret';
+      const jwtSecret = getJwtSecret();
       const statePayload: any = jwt.verify(String(state), jwtSecret);
       if (statePayload?.purpose !== 'discord-oauth') {
         return sendDiscordAuthResult(res, { error: 'Invalid Discord login state.' });
+      }
+
+      // The state nonce must match the cookie set when this browser started
+      // the login flow — otherwise this callback did not originate from the
+      // same session (login CSRF).
+      const cookieNonce = readOAuthNonceCookie(req);
+      if (!cookieNonce || cookieNonce !== statePayload.nonce) {
+        return sendDiscordAuthResult(res, { error: 'Login session mismatch. Please restart the sign-in flow.' });
       }
 
       const tokenResponse = await axios.post(
@@ -385,28 +410,31 @@ export function registerAuthRoutes(app: express.Express, context: any) {
     res.status(403).json({ error: 'Email verification is disabled.' });
   });
 
-  app.post('/api/auth/forgot-password', async (req, res) => {
+  app.post('/api/auth/forgot-password', passwordResetLimiter, async (req, res) => {
     const { email } = req.body;
     if (!email) return res.status(400).json({ error: 'Email is required' });
 
     const cleanEmail = String(email).trim().toLowerCase();
     const admin = await Admin.findOne({ email: cleanEmail });
-    if (!admin) return res.status(404).json({ error: 'No account with that email' });
 
-    const token = cryptoNode.randomBytes(20).toString('hex');
-    admin.resetPasswordToken = token;
-    admin.resetPasswordExpires = new Date(Date.now() + 3600000); // 1 hour
-    await admin.save();
+    // Always respond identically whether or not the account exists,
+    // so this endpoint cannot be used to enumerate registered emails.
+    if (admin) {
+      const token = cryptoNode.randomBytes(20).toString('hex');
+      admin.resetPasswordToken = token;
+      admin.resetPasswordExpires = new Date(Date.now() + 3600000); // 1 hour
+      await admin.save();
 
-    const baseUrl = getBaseUrl(req);
-    const resetUrl = `${baseUrl}/reset-password?token=${token}`;
-    const emailData = EmailTemplates.getPasswordResetEmail(resetUrl);
-    await sendMail(cleanEmail, emailData.subject, emailData.text, emailData.html);
+      const baseUrl = getBaseUrl(req);
+      const resetUrl = `${baseUrl}/reset-password?token=${token}`;
+      const emailData = EmailTemplates.getPasswordResetEmail(resetUrl);
+      await sendMail(cleanEmail, emailData.subject, emailData.text, emailData.html);
+    }
 
-    res.json({ success: true, message: 'Password reset link sent to your email.' });
+    res.json({ success: true, message: 'If an account with that email exists, a password reset link has been sent.' });
   });
 
-  app.post('/api/auth/reset-password', async (req, res) => {
+  app.post('/api/auth/reset-password', passwordResetLimiter, async (req, res) => {
     const { token, password } = req.body;
     if (typeof token !== 'string' || !token || typeof password !== 'string' || !password) {
       return res.status(400).json({ error: 'Reset token and new password are required.' });
@@ -427,7 +455,7 @@ export function registerAuthRoutes(app: express.Express, context: any) {
   });
 
   // Public report endpoint
-  app.post('/api/public/report', async (req, res) => {
+  app.post('/api/public/report', submissionLimiter, async (req, res) => {
     try {
       const { targetUserId, targetDisplayName, reporterUserId, reporterEmail, reason, evidenceLinks, vrchatAccount, attachments } = req.body;
       if (!targetUserId || !reporterUserId || !reporterEmail || !reason) {
@@ -456,7 +484,7 @@ export function registerAuthRoutes(app: express.Express, context: any) {
   });
 
   // Initial admin setup (only if no admins exist)
-  app.post('/api/auth/setup', async (req, res) => {
+  app.post('/api/auth/setup', setupLimiter, async (req, res) => {
     const count = await Admin.countDocuments({ role: 'admin' });
     if (count > 0) return res.status(403).json({ error: 'Setup already completed' });
 
@@ -501,7 +529,7 @@ export function registerAuthRoutes(app: express.Express, context: any) {
       if (authHeader && authHeader.startsWith('Bearer ')) {
         try {
           const token = authHeader.split(' ')[1];
-          const decoded: any = jwt.verify(token, process.env.JWT_SECRET || 'secret');
+          const decoded: any = jwt.verify(token, getJwtSecret());
           if (decoded && decoded.id) {
             const adminUser = await Admin.findById(decoded.id);
             if (adminUser) {
@@ -546,7 +574,7 @@ export function registerAuthRoutes(app: express.Express, context: any) {
     }
   });
 
-  app.post('/api/verify/request', async (req: any, res: any) => {
+  app.post('/api/verify/request', verificationLimiter, async (req: any, res: any) => {
     try {
       let { userId, username, email, idPhoto, facePhoto, dob, source } = req.body;
       let adminUser: any = null;
@@ -556,7 +584,7 @@ export function registerAuthRoutes(app: express.Express, context: any) {
       if (authHeader && authHeader.startsWith('Bearer ')) {
         try {
           const token = authHeader.split(' ')[1];
-          const decoded: any = jwt.verify(token, process.env.JWT_SECRET || 'secret');
+          const decoded: any = jwt.verify(token, getJwtSecret());
           if (decoded && decoded.id) {
             adminUser = await Admin.findById(decoded.id);
             if (adminUser) {
