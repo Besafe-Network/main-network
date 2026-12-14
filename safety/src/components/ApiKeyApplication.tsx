@@ -196,7 +196,7 @@ export default function ApiKeyApplication() {
           </div>
           <h3 className="font-mono font-black text-sm uppercase">Partner Bot & Guild Automation</h3>
           <p className="font-mono text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-            Includes everything in read-only plus <code className="text-[11px]">/api/v2/bans</code>, <code className="text-[11px]">/api/v2/reports</code>, <code className="text-[11px]">/api/v2/verifications</code>, <code className="text-[11px]">/api/v2/guilds/:id/settings</code>, and unlimited rate limits.
+            Includes everything in read-only plus <code className="text-[11px]">/api/v2/reports</code>, <code className="text-[11px]">/api/v2/appeals</code>, and <code className="text-[11px]">/api/v2/users/:id/reputation</code>. Enforcement endpoints (bans, guild sync) require a staff-issued admin key. All tiers have unlimited rate limits.
           </p>
         </div>
 
@@ -365,7 +365,7 @@ export default function ApiKeyApplication() {
                     className="w-full bg-zinc-50 dark:bg-zinc-800 border-2 border-[#141414] dark:border-zinc-600 p-3 font-mono text-xs focus:outline-none focus:border-indigo-600"
                   >
                     <option value="read">Read-Only — safety checks, lookups, watchlist & banlist access</option>
-                    <option value="write">Read/Write — full enforcement: bans, unbans, reports, guild sync</option>
+                    <option value="write">Read/Write — file reports, appeals & reputation adjustments</option>
                   </select>
                 </div>
 

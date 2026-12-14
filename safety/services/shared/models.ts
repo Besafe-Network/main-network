@@ -525,9 +525,11 @@ export const apiKeySchema = new mongoose.Schema({
   botName: { type: String, required: true },
   botId: { type: String, required: true },
   ownerEmail: String,
-  // 'read' keys may only call read-only endpoints; 'write' keys may also mutate.
+  // 'read' keys may only call read-only endpoints; 'write' keys may also file
+  // reports, appeals, and reputation adjustments; 'admin' keys have full
+  // enforcement access (bans, unbans, verifications, guild/banlist management).
   // Legacy keys created before scopes existed have no value and are treated as 'write'.
-  scope: { type: String, enum: ['read', 'write'], default: 'write' },
+  scope: { type: String, enum: ['read', 'write', 'admin'], default: 'write' },
   isRevoked: { type: Boolean, default: false },
   revocationReason: String,
   revokedAt: Date,

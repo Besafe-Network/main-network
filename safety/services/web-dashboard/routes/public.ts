@@ -3,6 +3,7 @@ import { escapeRegex, generateTicketAccessToken, hasTicketAccess } from '../../s
 import { findUserByQuery as sharedFindUserByQuery } from '../user-lookup';
 import { serviceClient } from '../service-client';
 import { submissionLimiter } from '../../shared/rate-limit';
+import { hashSecret } from '../../shared/crypto-utils';
 import path from 'path';
 import fs from 'fs';
 import { PassThrough } from 'stream';
@@ -1874,6 +1875,80 @@ const findUserByQuery = sharedFindUserByQuery;
 
   app.delete('/api/admin/api-keys/:id', authenticateToken, isModOrAdmin, handleRevokeKeyEndpoint);
   app.post('/api/admin/api-keys/:id/revoke', authenticateToken, isModOrAdmin, handleRevokeKeyEndpoint);
+
+  // Direct key issuance — admin-only. Unlike the public application flow (which
+  // is limited to read/write tiers), staff can issue any scope here including
+  // 'admin' keys with full enforcement access. The plaintext key is returned
+  // exactly once; only its hash is stored.
+  app.post('/api/admin/api-keys', authenticateToken, isAdmin, async (req: any, res) => {
+    try {
+      const botName = String(req.body?.botName || '').trim();
+      const botId = String(req.body?.botId || '').trim() || 'staff-issued';
+      const ownerEmail = String(req.body?.ownerEmail || '').trim().toLowerCase();
+      const scope = ['read', 'write', 'admin'].includes(req.body?.scope) ? req.body.scope : 'admin';
+
+      if (!botName) {
+        return res.status(400).json({ error: 'botName is required' });
+      }
+
+      const key = `bs_${cryptoNode.randomBytes(24).toString('hex')}`;
+      const doc = await new ApiKey({
+        keyHash: hashSecret(key),
+        keyPrefix: key.slice(0, 12),
+        botName,
+        botId,
+        ownerEmail: ownerEmail || undefined,
+        scope
+      }).save();
+
+      await new Log({
+        action: 'API_KEY_ISSUED',
+        adminId: req.user?.username || req.user?.id || 'Admin',
+        targetId: botId,
+        details: `Staff-issued ${scope} API key for ${botName}${ownerEmail ? ` (${ownerEmail})` : ''}`
+      }).save().catch(() => null);
+
+      res.status(201).json({
+        success: true,
+        key,
+        keyPrefix: doc.keyPrefix,
+        scope: doc.scope,
+        botName: doc.botName,
+        botId: doc.botId,
+        id: doc._id,
+        message: 'Store this key securely — it is shown only once and cannot be recovered.'
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to issue API key' });
+    }
+  });
+
+  // Change a key's scope — admin-only. Used to promote community keys to admin
+  // or demote them without reissuing.
+  app.patch('/api/admin/api-keys/:id/scope', authenticateToken, isAdmin, async (req: any, res) => {
+    try {
+      const scope = req.body?.scope;
+      if (!['read', 'write', 'admin'].includes(scope)) {
+        return res.status(400).json({ error: 'scope must be read, write, or admin' });
+      }
+      const key = await ApiKey.findByIdAndUpdate(req.params.id, { $set: { scope } }, { new: true });
+      if (!key) return res.status(404).json({ error: 'API key not found' });
+
+      await new Log({
+        action: 'API_KEY_SCOPE_CHANGED',
+        adminId: req.user?.username || req.user?.id || 'Admin',
+        targetId: key.botId || key._id.toString(),
+        details: `Changed API key scope for ${key.botName} to ${scope}`
+      }).save().catch(() => null);
+
+      const obj: any = key.toObject();
+      delete obj.key;
+      delete obj.keyHash;
+      res.json({ success: true, key: obj });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to update key scope' });
+    }
+  });
   app.post('/api/admin/reports/:id/action', authenticateToken, isModOrAdmin, async (req: any, res) => {
     const { status, adminNotes } = req.body;
     const report = await Report.findById(req.params.id);

@@ -31,7 +31,8 @@ import { notifyAdmins } from '../../shared/email';
 // Legacy keys created before scopes existed are treated as 'write'.
 // ---------------------------------------------------------------------------
 
-const WRITE_SCOPE_ERROR = 'This endpoint requires a read/write API key. Your key is read-only — apply for a Partner Bot key or contact staff to upgrade.';
+const WRITE_SCOPE_ERROR = 'This endpoint requires a read/write or admin API key. Your key is read-only — apply for a read/write key or contact staff to upgrade.';
+const ADMIN_SCOPE_ERROR = 'This endpoint requires an admin API key. Admin keys are issued directly by BeSafe staff — contact staff if your integration needs enforcement access.';
 
 // Settings keys integrators may write on their guild nodes — mirrors the
 // dashboard allowlist so mass-assignment of arbitrary keys is impossible.
@@ -98,16 +99,25 @@ export function registerApiV2Routes(app: express.Express, context: any) {
       keyDoc.save().catch(() => null);
       req.apiKey = keyDoc;
       // Keys created before scopes existed have no scope value — treat as write.
-      req.apiKeyScope = keyDoc.scope === 'read' ? 'read' : 'write';
+      req.apiKeyScope = keyDoc.scope === 'read' || keyDoc.scope === 'admin' ? keyDoc.scope : 'write';
       next();
     } catch (e) {
       res.status(500).json({ error: 'Authentication failure' });
     }
   };
 
+  // Community-write tier: reports, appeals, reputation. Admin keys also pass.
   const requireWriteScope = (req: any, res: any, next: any) => {
-    if (req.apiKeyScope !== 'write') {
-      return res.status(403).json({ error: WRITE_SCOPE_ERROR, scope: 'read' });
+    if (req.apiKeyScope !== 'write' && req.apiKeyScope !== 'admin') {
+      return res.status(403).json({ error: WRITE_SCOPE_ERROR, scope: req.apiKeyScope || 'read' });
+    }
+    next();
+  };
+
+  // Enforcement tier: bans, unbans, verifications, guild/banlist management.
+  const requireAdminScope = (req: any, res: any, next: any) => {
+    if (req.apiKeyScope !== 'admin') {
+      return res.status(403).json({ error: ADMIN_SCOPE_ERROR, scope: req.apiKeyScope || 'read', requiredScope: 'admin' });
     }
     next();
   };
@@ -506,7 +516,7 @@ export function registerApiV2Routes(app: express.Express, context: any) {
   // =========================================================================
 
   // Issue a global ban. Enforcement is queued and processed in the background.
-  app.post('/api/v2/bans', requireWriteScope, async (req: any, res) => {
+  app.post('/api/v2/bans', requireAdminScope, async (req: any, res) => {
     try {
       const { userId, reason, vrchatUserId, evidence } = req.body;
       if (!userId || !reason) {
@@ -555,7 +565,7 @@ export function registerApiV2Routes(app: express.Express, context: any) {
   });
 
   // Lift a global ban. Case-aware: lifts the whole ban case when one exists.
-  app.delete('/api/v2/bans/:userId', requireWriteScope, async (req: any, res) => {
+  app.delete('/api/v2/bans/:userId', requireAdminScope, async (req: any, res) => {
     try {
       const userId = req.params.userId;
       const reason = req.body?.reason;
@@ -704,7 +714,7 @@ export function registerApiV2Routes(app: express.Express, context: any) {
   });
 
   // Submit an age verification request.
-  app.post('/api/v2/verifications', requireWriteScope, submissionLimiter, async (req: any, res) => {
+  app.post('/api/v2/verifications', requireAdminScope, submissionLimiter, async (req: any, res) => {
     try {
       const { userId, idPhoto, facePhoto, dob } = req.body;
       if (!userId || !idPhoto || !facePhoto || !dob) {
@@ -732,7 +742,7 @@ export function registerApiV2Routes(app: express.Express, context: any) {
   });
 
   // Update guild node settings (allowlisted keys only).
-  app.put('/api/v2/guilds/:guildId/settings', requireWriteScope, async (req: any, res) => {
+  app.put('/api/v2/guilds/:guildId/settings', requireAdminScope, async (req: any, res) => {
     try {
       const { guildId } = req.params;
       const body = req.body || {};
@@ -773,7 +783,7 @@ export function registerApiV2Routes(app: express.Express, context: any) {
 
   // Trigger a ban sync for one guild: every globally banned/threat subject is
   // re-enforced into just this guild, in the background.
-  app.post('/api/v2/guilds/:guildId/sync-bans', requireWriteScope, async (req: any, res) => {
+  app.post('/api/v2/guilds/:guildId/sync-bans', requireAdminScope, async (req: any, res) => {
     try {
       const { guildId } = req.params;
       const guild = await Guild.findOne({ id: guildId });
@@ -813,7 +823,7 @@ export function registerApiV2Routes(app: express.Express, context: any) {
   });
 
   // Add an entry to a custom banlist.
-  app.post('/api/v2/banlists/:listId/entries', requireWriteScope, async (req: any, res) => {
+  app.post('/api/v2/banlists/:listId/entries', requireAdminScope, async (req: any, res) => {
     try {
       const banlist = await resolveBanlist(req.params.listId);
       if (!banlist) return res.status(404).json({ error: 'Custom banlist not found' });
@@ -855,7 +865,7 @@ export function registerApiV2Routes(app: express.Express, context: any) {
   });
 
   // Remove an entry from a custom banlist.
-  app.delete('/api/v2/banlists/:listId/entries/:targetId', requireWriteScope, async (req: any, res) => {
+  app.delete('/api/v2/banlists/:listId/entries/:targetId', requireAdminScope, async (req: any, res) => {
     try {
       const banlist = await resolveBanlist(req.params.listId);
       if (!banlist) return res.status(404).json({ error: 'Custom banlist not found' });

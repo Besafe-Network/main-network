@@ -99,9 +99,9 @@ export default function APIDocs() {
       title: 'Detailed User Safety Profile',
       category: 'User Safety',
       requiresAuth: true,
-      description: 'Full safety profile for a Discord User ID or VRChat User ID (usr_...): trust index, threat level, reputation breakdown, ban state with case details, verification status, and linked VRChat accounts. Requires a read or read/write key.',
+      description: 'Full safety profile for a Discord User ID or VRChat User ID (usr_...): trust index, threat level, reputation breakdown, ban state with case details, verification status, and linked VRChat accounts. Requires any key tier (read, read/write, or admin).',
       params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key (read or write scope)' },
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key (any scope)' },
         { name: 'userId', type: 'string', location: 'path', required: true, description: '18-digit Discord Snowflake ID or VRChat User ID (usr_...)' }
       ],
       responseSchema: `{
@@ -158,7 +158,7 @@ export default function APIDocs() {
       requiresAuth: true,
       description: 'Fast boolean safety check optimized for join gates and auto-moderation. No avatar resolution or external lookups — safe to call at high frequency.',
       params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key (read or write scope)' },
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key (any scope)' },
         { name: 'userId', type: 'string', location: 'path', required: true, description: 'Discord Snowflake ID or VRChat User ID' }
       ],
       responseSchema: `{
@@ -186,7 +186,7 @@ export default function APIDocs() {
       requiresAuth: true,
       description: 'Search across Discord IDs, Discord usernames, VRChat user IDs and VRChat usernames. Returns up to 20 matched identities with their high-level safety flags.',
       params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key (read or write scope)' },
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key (any scope)' },
         { name: 'q', type: 'string', location: 'query', required: true, description: 'User ID or username fragment to search for' }
       ],
       responseSchema: `{
@@ -217,7 +217,7 @@ export default function APIDocs() {
       requiresAuth: true,
       description: 'Curated feed of confirmed high-risk individuals and dangerous ban cases. Combines case-file intelligence with legacy threat records, deduplicated.',
       params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key (read or write scope)' },
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key (any scope)' },
         { name: 'limit', type: 'number', location: 'query', required: false, description: 'Max entries to return (default 50, max 1000)' },
         { name: 'severity', type: 'string', location: 'query', required: false, description: 'Filter by severity: CRITICAL, HIGH, or MEDIUM' }
       ],
@@ -243,7 +243,7 @@ export default function APIDocs() {
   ]
 }`
     },
-    // --- Enforcement (write scope) ---
+    // --- Enforcement (admin scope) ---
     {
       id: 'post-ban',
       method: 'POST',
@@ -252,7 +252,7 @@ export default function APIDocs() {
       title: 'Issue Global Ban',
       category: 'Enforcement',
       requiresAuth: true,
-      description: 'Record a global threat ban. The ban is written instantly and cross-platform enforcement (all linked Discord guilds + VRChat groups) is queued and processed in the background. Requires a read/write key.',
+      description: 'Record a global threat ban. The ban is written instantly and cross-platform enforcement (all linked Discord guilds + VRChat groups) is queued and processed in the background. Requires an admin key — issued directly by staff.',
       params: [
         { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
         { name: 'userId', type: 'string', location: 'body', required: true, description: 'Target Discord Snowflake ID' },
@@ -282,7 +282,7 @@ export default function APIDocs() {
       title: 'Lift Global Ban',
       category: 'Enforcement',
       requiresAuth: true,
-      description: 'Lift a global ban. If the subject has an active ban case, the entire case is lifted across all linked accounts. Enforcement is queued and processed in the background. Requires a read/write key.',
+      description: 'Lift a global ban. If the subject has an active ban case, the entire case is lifted across all linked accounts. Enforcement is queued and processed in the background. Requires an admin key — issued directly by staff.',
       params: [
         { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
         { name: 'userId', type: 'string', location: 'path', required: true, description: 'Discord Snowflake ID or VRChat User ID to unban' },
@@ -305,7 +305,7 @@ export default function APIDocs() {
       title: 'Adjust User Reputation',
       category: 'Enforcement',
       requiresAuth: true,
-      description: 'Adjust a subject reputation score. Provide either an absolute delta (clamped to ±50) or a single vouch/flag rating. Requires a read/write key.',
+      description: 'Adjust a subject reputation score. Provide either an absolute delta (clamped to ±50) or a single vouch/flag rating. Requires a read/write or admin key.',
       params: [
         { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
         { name: 'userId', type: 'string', location: 'path', required: true, description: 'Target Discord User ID' },
@@ -330,7 +330,7 @@ export default function APIDocs() {
       title: 'Submit Age Verification',
       category: 'Enforcement',
       requiresAuth: true,
-      description: 'Submit an age verification request for investigator review, including ID document and face photo. Requires a read/write key.',
+      description: 'Submit an age verification request for investigator review, including ID document and face photo. Requires an admin key — issued directly by staff.',
       params: [
         { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
         { name: 'userId', type: 'string', location: 'body', required: true, description: 'Target Discord User ID' },
@@ -354,7 +354,7 @@ export default function APIDocs() {
       title: 'Submit Safety Report',
       category: 'Reports & Appeals',
       requiresAuth: true,
-      description: 'File a safety report against a subject for moderator review. Returns an access token that can be used to track the report thread. Requires a read/write key.',
+      description: 'File a safety report against a subject for moderator review. Returns an access token that can be used to track the report thread. Requires a read/write or admin key.',
       params: [
         { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
         { name: 'targetUserId', type: 'string', location: 'body', required: true, description: 'Subject Discord or VRChat User ID' },
@@ -377,7 +377,7 @@ export default function APIDocs() {
       title: 'Submit Ban Appeal',
       category: 'Reports & Appeals',
       requiresAuth: true,
-      description: 'Submit a ban appeal on behalf of a user for administrative review. Returns an access token for tracking the appeal thread. Requires a read/write key.',
+      description: 'Submit a ban appeal on behalf of a user for administrative review. Returns an access token for tracking the appeal thread. Requires a read/write or admin key.',
       params: [
         { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
         { name: 'userId', type: 'string', location: 'body', required: true, description: 'Appellant Discord or VRChat User ID' },
@@ -400,7 +400,7 @@ export default function APIDocs() {
       title: 'Fetch Custom Banlist',
       category: 'Custom Banlists',
       requiresAuth: true,
-      description: 'Retrieve a custom banlist with all entries. Accepts either the list ObjectId or its exact name. Requires a read or read/write key.',
+      description: 'Retrieve a custom banlist with all entries. Accepts either the list ObjectId or its exact name. Requires any key tier (read, read/write, or admin).',
       params: [
         { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
         { name: 'listId', type: 'string', location: 'path', required: true, description: 'Banlist ObjectId or exact name' }
@@ -428,7 +428,7 @@ export default function APIDocs() {
       title: 'Export Custom Banlist',
       category: 'Custom Banlists',
       requiresAuth: true,
-      description: 'Export all entries of a custom banlist as JSON (default) or CSV. Requires a read or read/write key.',
+      description: 'Export all entries of a custom banlist as JSON (default) or CSV. Requires any key tier (read, read/write, or admin).',
       params: [
         { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
         { name: 'listId', type: 'string', location: 'path', required: true, description: 'Banlist ObjectId or exact name' },
@@ -451,7 +451,7 @@ export default function APIDocs() {
       title: 'Add Banlist Entry',
       category: 'Custom Banlists',
       requiresAuth: true,
-      description: 'Add a subject to a custom banlist. Enforcement across linked guilds/VRChat groups is queued in the background. Requires a read/write key.',
+      description: 'Add a subject to a custom banlist. Enforcement across linked guilds/VRChat groups is queued in the background. Requires an admin key — issued directly by staff.',
       params: [
         { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
         { name: 'listId', type: 'string', location: 'path', required: true, description: 'Banlist ObjectId or exact name' },
@@ -475,7 +475,7 @@ export default function APIDocs() {
       title: 'Remove Banlist Entry',
       category: 'Custom Banlists',
       requiresAuth: true,
-      description: 'Remove a subject from a custom banlist. Unban enforcement is queued in the background. Requires a read/write key.',
+      description: 'Remove a subject from a custom banlist. Unban enforcement is queued in the background. Requires an admin key — issued directly by staff.',
       params: [
         { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
         { name: 'listId', type: 'string', location: 'path', required: true, description: 'Banlist ObjectId or exact name' },
@@ -497,7 +497,7 @@ export default function APIDocs() {
       title: 'Fetch Guild Node Settings',
       category: 'Guild Node Management',
       requiresAuth: true,
-      description: 'Retrieve the enforcement configuration of a connected guild node. Requires a read or read/write key.',
+      description: 'Retrieve the enforcement configuration of a connected guild node. Requires any key tier (read, read/write, or admin).',
       params: [
         { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
         { name: 'guildId', type: 'string', location: 'path', required: true, description: 'Discord Guild ID' }
@@ -523,7 +523,7 @@ export default function APIDocs() {
       title: 'Update Guild Node Settings',
       category: 'Guild Node Management',
       requiresAuth: true,
-      description: 'Update enforcement configuration for a guild node. Only allowlisted settings keys are accepted; unknown keys are ignored. Requires a read/write key.',
+      description: 'Update enforcement configuration for a guild node. Only allowlisted settings keys are accepted; unknown keys are ignored. Requires an admin key — issued directly by staff.',
       params: [
         { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
         { name: 'guildId', type: 'string', location: 'path', required: true, description: 'Discord Guild ID' },
@@ -548,7 +548,7 @@ export default function APIDocs() {
       title: 'Trigger Guild Ban Sync',
       category: 'Guild Node Management',
       requiresAuth: true,
-      description: 'Re-enforce every globally banned subject into this guild. Runs in the background; the response returns immediately with the number of targets. Requires a read/write key.',
+      description: 'Re-enforce every globally banned subject into this guild. Runs in the background; the response returns immediately with the number of targets. Requires an admin key — issued directly by staff.',
       params: [
         { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
         { name: 'guildId', type: 'string', location: 'path', required: true, description: 'Discord Guild ID' }
@@ -918,7 +918,7 @@ func main() {
             </div>
           </div>
           <p className="font-mono text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed">
-            All <code className="bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5">/api/v2/*</code> developer endpoints require a valid Developer API key passed via the <code className="bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5">x-api-key</code> header. Keys are issued in two scopes: <strong>read</strong> (safety intelligence only) and <strong>write</strong> (full enforcement — also includes all read endpoints). Only the Geo Compliance endpoints (<code className="bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5">/api/geo</code>) are open without an API key:
+            All <code className="bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5">/api/v2/*</code> developer endpoints require a valid Developer API key passed via the <code className="bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5">x-api-key</code> header. Keys are issued in three scopes: <strong>read</strong> (safety intelligence only), <strong>write</strong> (adds community contributions — filing reports, appeals, and reputation adjustments), and <strong>admin</strong> (full enforcement — global bans/unbans, verification submissions, guild and banlist management; issued directly by BeSafe staff, not through the public application). Only the Geo Compliance endpoints (<code className="bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5">/api/geo</code>) are open without an API key:
           </p>
           <div className="bg-zinc-900 text-zinc-200 p-3 font-mono text-xs rounded border border-zinc-800 flex justify-between items-center">
             <code>x-api-key: your_issued_developer_api_key</code>
@@ -958,7 +958,7 @@ func main() {
               <span className="font-bold">60 req / min per IP</span>
             </div>
             <div className="flex justify-between py-1 border-b border-zinc-100 dark:border-zinc-800">
-              <span>Read/Write API Key:</span>
+              <span>Any API Key (read / write / admin):</span>
               <span className="font-bold text-emerald-600 dark:text-emerald-400">UNLIMITED (No Rate Limit)</span>
             </div>
             <div className="flex justify-between py-1 border-b border-zinc-100 dark:border-zinc-800">
