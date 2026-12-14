@@ -65,6 +65,7 @@ export function registerPublicRoutes(app: express.Express, context: any) {
   getVRChatAuthHeaders,
   enforceGlobalBan,
   enforceGlobalUnban,
+  enqueueEnforcement,
   enforceCustomBanlistEntry,
   unbanCustomBanlistEntry,
   banUserFromVRChatGroup,
@@ -1710,7 +1711,7 @@ const findUserByQuery = sharedFindUserByQuery;
       { new: true }
     );
     if (user) {
-      enforceGlobalBan(user.id, reason);
+      void enqueueEnforcement('discord-ban', { userId: user.id, reason }, user.id);
       await new Log({
         action: 'UPDATE_BAN_REASON',
         adminId: req.user.username,
@@ -1971,24 +1972,23 @@ const findUserByQuery = sharedFindUserByQuery;
       const discordIdMatch = report.reporterUserId ? report.reporterUserId.match(/(\d{17,20})/) : null;
       const rawDiscordUserId = discordIdMatch ? discordIdMatch[1] : (report.reporterUserId && /^\d{17,20}$/.test(report.reporterUserId) ? report.reporterUserId : null);
 
+      // Reporter notifications are fire-and-forget so the review action returns fast
       if (rawDiscordUserId && client) {
-        try {
-          const outcomeMessage = status === 'reviewed'
-            ? `🛡️ **BeSafe Network: Safety Report Outcome**\n\nThank you for submitting a report. Your intelligence submission regarding Subject **${report.targetUserId}** has been processed.\n\n**OUTCOME:** ENFORCEMENT ACTION TAKEN\n\nBased on your evidence, our administrative team has issued a global ban case for this subject. Your contribution helps keep the ecosystem safe.`
-            : `🛡️ **BeSafe Network: Safety Report Outcome**\n\nThank you for submitting a report. Your intelligence submission regarding Subject **${report.targetUserId}** has been processed.\n\n**OUTCOME:** NO ACTION TAKEN (DISMISSED)\n\nAfter careful review, our administrative team has determined that the provided evidence was insufficient for global enforcement action. This report has been archived.`;
-          await serviceClient.sendDiscordDM(rawDiscordUserId, outcomeMessage);
-        } catch (e) {
-          console.error(`Failed to DM report outcome to Discord reporter ${report.reporterUserId}:`, e);
-        }
+        const outcomeMessage = status === 'reviewed'
+          ? `🛡️ **BeSafe Network: Safety Report Outcome**\n\nThank you for submitting a report. Your intelligence submission regarding Subject **${report.targetUserId}** has been processed.\n\n**OUTCOME:** ENFORCEMENT ACTION TAKEN\n\nBased on your evidence, our administrative team has issued a global ban case for this subject. Your contribution helps keep the ecosystem safe.`
+          : `🛡️ **BeSafe Network: Safety Report Outcome**\n\nThank you for submitting a report. Your intelligence submission regarding Subject **${report.targetUserId}** has been processed.\n\n**OUTCOME:** NO ACTION TAKEN (DISMISSED)\n\nAfter careful review, our administrative team has determined that the provided evidence was insufficient for global enforcement action. This report has been archived.`;
+        void serviceClient.sendDiscordDM(rawDiscordUserId, outcomeMessage)
+          .catch((e: any) => console.error(`Failed to DM report outcome to Discord reporter ${report.reporterUserId}:`, e));
       }
 
       if (report.reporterEmail && report.reporterEmail.includes('@') && !report.reporterEmail.endsWith('@discord.user') && !report.reporterEmail.endsWith('@besafe.network')) {
-        try {
-          const emailData = EmailTemplates.getReportOutcomeEmail(report.targetUserId, status);
-          await sendMail(report.reporterEmail, emailData.subject, emailData.text, emailData.html);
-        } catch (e) {
-          console.error('Failed to send report outcome email:', e);
-        }
+        const reporterEmail = report.reporterEmail;
+        void Promise.resolve()
+          .then(async () => {
+            const emailData = EmailTemplates.getReportOutcomeEmail(report.targetUserId, status);
+            await sendMail(reporterEmail, emailData.subject, emailData.text, emailData.html);
+          })
+          .catch((e) => console.error('Failed to send report outcome email:', e));
       }
 
       await new Log({
@@ -2247,7 +2247,7 @@ const findUserByQuery = sharedFindUserByQuery;
       const oldBannedAt = user?.bannedAt;
 
       const trustedUnbanReason = `Granted Trusted Whitelist (${reason || 'No reason specified'})`;
-      if (wasBanned) await enforceGlobalUnban(userId, trustedUnbanReason);
+      if (wasBanned) await enqueueEnforcement('discord-unban', { userId, unbanReason: trustedUnbanReason }, userId);
 
       if (!user) {
         user = new User({ id: userId });
@@ -2559,7 +2559,7 @@ const findUserByQuery = sharedFindUserByQuery;
             unbanReason || 'Manual Admin Unban'
           );
         } else {
-          await serviceClient.unbanVRChatUser(rawId);
+          await enqueueEnforcement('vrchat-unban', { vrchatUserId: rawId }, rawId);
         }
       } else {
         await recordUnbanAndUnbanUser(

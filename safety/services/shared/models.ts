@@ -602,6 +602,25 @@ export const shardGuildCountSchema = new mongoose.Schema({
   updatedAt: { type: Date, default: Date.now }
 });
 
+// --- Ban/Enforcement Job Queue (persistent, multi-replica safe) ---
+export const enforcementJobSchema = new mongoose.Schema({
+  type: { type: String, enum: ['discord-ban', 'discord-unban', 'vrchat-ban', 'vrchat-unban', 'custom-ban', 'custom-unban'], required: true },
+  payload: { type: mongoose.Schema.Types.Mixed, default: {} },
+  dedupeKey: { type: String, required: true, index: true },
+  status: { type: String, enum: ['pending', 'processing', 'done', 'failed'], default: 'pending', index: true },
+  attempts: { type: Number, default: 0 },
+  maxAttempts: { type: Number, default: 5 },
+  lastError: { type: String, default: '' },
+  runAfter: { type: Date, default: Date.now },
+  claimedBy: { type: String, default: '' },
+  claimedAt: { type: Date },
+  createdAt: { type: Date, default: Date.now },
+  finishedAt: { type: Date }
+});
+enforcementJobSchema.index({ status: 1, runAfter: 1, createdAt: 1 });
+// TTL: finishedAt only exists on done/failed jobs, so active jobs never expire
+enforcementJobSchema.index({ finishedAt: 1 }, { expireAfterSeconds: 7 * 24 * 60 * 60 });
+
 // Indexes
 userSchema.index({ isDangerous: 1 });
 userSchema.index({ isAgeVerified: 1 });
@@ -650,6 +669,7 @@ export const TrustedCompany = mongoose.model('TrustedCompany', trustedCompanySch
 export const ShardGuildCount = mongoose.model('ShardGuildCount', shardGuildCountSchema);
 export const VRChatGroupMemberSnapshot = mongoose.model('VRChatGroupMemberSnapshot', vrChatGroupMemberSnapshotSchema);
 export const VRChatLinkRequest = mongoose.model('VRChatLinkRequest', vrChatLinkRequestSchema);
+export const EnforcementJob = mongoose.model('EnforcementJob', enforcementJobSchema);
 
 // Safe Save Helpers
 export async function safeSaveReport(report: any) {

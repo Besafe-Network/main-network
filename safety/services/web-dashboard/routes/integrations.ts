@@ -66,6 +66,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
   getVRChatAuthHeadersForBot,
   getVRChatAuthHeaders,
   enforceGlobalBan,
+  enqueueEnforcement,
   enforceGlobalUnban,
   enforceCustomBanlistEntry,
   unbanCustomBanlistEntry,
@@ -311,27 +312,24 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       }
       await user.save();
 
-      const banStats = await enforceGlobalBan(userId, banReason).catch(() => ({ bannedCount: 0 }));
-
-      let vrcCount = 0;
+      await enqueueEnforcement('discord-ban', { userId, reason: banReason }, userId);
       if (vrchatUserId) {
-        const result = await serviceClient.banVRChatUserWithDetails(vrchatUserId, banReason);
-        vrcCount = result.bannedGroups.length;
+        await enqueueEnforcement('vrchat-ban', { vrchatUserId, reason: banReason }, vrchatUserId);
       }
 
       await new Log({
         action: 'API_GLOBAL_BAN',
         performedBy: `API:${req.apiKey.botName}`,
         targetUser: userId,
-        details: { reason, vrchatUserId, discordGuilds: (banStats as any)?.bannedCount || 0, vrchatGroups: vrcCount }
+        details: { reason, vrchatUserId, enforcement: 'queued' }
       }).save().catch(() => null);
 
       res.json({
         success: true,
         banned: true,
         userId,
-        enforcedDiscordGuilds: (banStats as any)?.bannedCount || 0,
-        enforcedVRChatGroups: vrcCount
+        enforcementQueued: true,
+        message: 'Global ban recorded. Cross-platform enforcement is processing in the background.'
       });
     } catch (e) {
       res.status(500).json({ error: 'Failed to execute global ban via API' });
@@ -993,8 +991,8 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       banlist.updatedAt = new Date();
       await banlist.save();
 
-      // Enforce ban on linked guilds / VRChat for the new entry
-      await enforceCustomBanlistEntry(newEntry, banlist._id.toString(), banlist.name);
+      // Enforce ban on linked guilds / VRChat in the background
+      await enqueueEnforcement('custom-ban', { entry: newEntry, listId: banlist._id.toString(), listName: banlist.name }, newEntry.targetId);
 
       const created = banlist.entries[banlist.entries.length - 1];
 
@@ -1043,9 +1041,9 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       banlist.updatedAt = new Date();
       await banlist.save();
 
-      // Automatically unban the removed user from Discord and VRChat
+      // Automatically unban the removed user from Discord and VRChat in the background
       for (const removed of removedEntries) {
-        await unbanCustomBanlistEntry(removed, banlist._id.toString(), banlist.name);
+        await enqueueEnforcement('custom-unban', { entry: { type: removed.type, targetId: removed.targetId }, listId: banlist._id.toString(), listName: banlist.name }, removed.targetId);
       }
 
       res.json({
@@ -1924,8 +1922,8 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
       await banlist.save();
 
-      // Enforce ban on linked guilds / VRChat for the new entry
-      await enforceCustomBanlistEntry(newEntry, banlist._id.toString(), banlist.name);
+      // Enforce ban on linked guilds / VRChat in the background
+      await enqueueEnforcement('custom-ban', { entry: newEntry, listId: banlist._id.toString(), listName: banlist.name }, newEntry.targetId);
 
       res.json(banlist);
     } catch (e) {
@@ -1953,9 +1951,9 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
       await banlist.save();
 
-      // Automatically unban the user removed from custom banlist
+      // Automatically unban the user removed from custom banlist in the background
       if (entryToDelete) {
-        await unbanCustomBanlistEntry(entryToDelete, banlist._id.toString(), banlist.name);
+        await enqueueEnforcement('custom-unban', { entry: { type: entryToDelete.type, targetId: entryToDelete.targetId }, listId: banlist._id.toString(), listName: banlist.name }, entryToDelete.targetId);
       }
 
       res.json(banlist);
@@ -1978,10 +1976,10 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
-      // Automatically unban all subjects contained in this deleted custom banlist
+      // Automatically unban all subjects contained in this deleted custom banlist in the background
       if (Array.isArray(banlist.entries)) {
         for (const entry of banlist.entries) {
-          await unbanCustomBanlistEntry(entry, banlist._id.toString(), banlist.name);
+          await enqueueEnforcement('custom-unban', { entry: { type: entry.type, targetId: entry.targetId }, listId: banlist._id.toString(), listName: banlist.name }, entry.targetId);
         }
       }
 

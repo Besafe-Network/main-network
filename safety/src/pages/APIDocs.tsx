@@ -464,7 +464,7 @@ export default function APIDocs() {
       title: 'Remote Partner Bot Global Ban Sync',
       category: 'Partner Bot API',
       requiresAuth: true,
-      description: 'Trigger an immediate global threat ban across all connected Discord servers and VRChat groups.',
+      description: 'Trigger a global threat ban across all connected Discord servers and VRChat groups. The ban is recorded instantly and cross-platform enforcement is processed asynchronously in the background.',
       params: [
         { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
         { name: 'userId', type: 'string', location: 'body', required: true, description: 'Target Discord Snowflake ID or VRChat User ID' },
@@ -482,8 +482,8 @@ export default function APIDocs() {
   "success": true,
   "banned": true,
   "userId": "888777666555444333",
-  "enforcedDiscordGuilds": 14,
-  "enforcedVRChatGroups": 3
+  "enforcementQueued": true,
+  "message": "Global ban recorded. Cross-platform enforcement is processing in the background."
 }`
     },
     {
