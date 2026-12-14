@@ -502,7 +502,7 @@ export default function ApiKeyApplication() {
               Once approved, pass your API key in the <code className="text-emerald-400">x-api-key</code> header or <code className="text-emerald-400">Authorization: Bearer</code> header on any <code className="text-amber-300">/api/v2/*</code> request:
             </p>
             <pre className="bg-zinc-950 border border-zinc-800 p-3.5 text-[11px] font-mono text-zinc-200 overflow-x-auto">
-{`curl -X GET "${typeof window !== 'undefined' ? window.location.origin : 'https://api.besafenetwork.org'}/api/v2/users/123456789012345678/check" \\
+{`curl -X GET "${typeof window !== 'undefined' ? window.location.origin : 'https://besafe-network.com'}/api/v2/users/123456789012345678/check" \\
   -H "x-api-key: bs_your_approved_api_key"`}
             </pre>
             <p className="font-mono text-[11px] opacity-60">

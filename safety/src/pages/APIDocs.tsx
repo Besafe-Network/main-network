@@ -55,7 +55,7 @@ interface EndpointDoc {
 }
 
 export default function APIDocs() {
-  const baseUrl = typeof window !== 'undefined' ? window.location.origin : 'https://api.besafenetwork.org';
+  const baseUrl = typeof window !== 'undefined' ? window.location.origin : 'https://besafe-network.com';
   const [activeLang, setActiveLang] = useState<'curl' | 'js' | 'python' | 'java' | 'csharp' | 'go'>('curl');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');

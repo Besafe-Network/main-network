@@ -101,7 +101,7 @@ export default function DeveloperPortal() {
   // Code example active tab
   const [codeTab, setCodeTab] = useState<'curl' | 'js' | 'python' | 'php' | 'go'>('curl');
 
-  const originUrl = typeof window !== 'undefined' ? window.location.origin : 'https://api.besafenetwork.org';
+  const originUrl = typeof window !== 'undefined' ? window.location.origin : 'https://besafe-network.com';
 
   const [authRequired, setAuthRequired] = useState(false);
 
