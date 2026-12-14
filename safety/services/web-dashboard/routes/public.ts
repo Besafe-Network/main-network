@@ -3,6 +3,7 @@ import { escapeRegex, generateTicketAccessToken, hasTicketAccess } from '../../s
 import { findUserByQuery as sharedFindUserByQuery } from '../user-lookup';
 import { serviceClient } from '../service-client';
 import { submissionLimiter } from '../../shared/rate-limit';
+import { hashSecret } from '../../shared/crypto-utils';
 import path from 'path';
 import fs from 'fs';
 import { PassThrough } from 'stream';
@@ -65,6 +66,7 @@ export function registerPublicRoutes(app: express.Express, context: any) {
   getVRChatAuthHeaders,
   enforceGlobalBan,
   enforceGlobalUnban,
+  enqueueEnforcement,
   enforceCustomBanlistEntry,
   unbanCustomBanlistEntry,
   banUserFromVRChatGroup,
@@ -128,7 +130,7 @@ const findUserByQuery = sharedFindUserByQuery;
   // ==========================================
 
   // 1. Get User Profile & Reputation Profile
-  app.get(['/api/v1/public/user/:userId', '/api/user/:userId'], async (req, res) => {
+  app.get('/api/user/:userId', async (req, res) => {
     try {
       const rawInput = req.params.userId || '';
       const { user: foundUser, cleaned } = await findUserByQuery(rawInput);
@@ -187,7 +189,7 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   // 2. Comprehensive Security & Ban Threat Check
-  app.get(['/api/v1/public/check/:userId', '/api/check/:userId'], async (req, res) => {
+  app.get('/api/check/:userId', async (req, res) => {
     try {
       const rawInput = req.params.userId || '';
       const { user: foundUser, banCase, cleaned } = await findUserByQuery(rawInput);
@@ -340,7 +342,7 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   // 3. User Reputation & Trust Breakdown
-  app.get(['/api/v1/public/reputation/:userId', '/api/reputation/:userId'], async (req, res) => {
+  app.get('/api/reputation/:userId', async (req, res) => {
     try {
       const rawInput = req.params.userId || '';
       const { user: foundUser } = await findUserByQuery(rawInput);
@@ -386,7 +388,7 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   // 4. Cross-Platform Subject Lookup
-  app.get(['/api/v1/public/lookup/:query', '/api/lookup/:query'], async (req, res) => {
+  app.get('/api/lookup/:query', async (req, res) => {
     try {
       const q = (req.params.query || '').trim();
       if (!q) return res.json({ count: 0, results: [] });
@@ -441,7 +443,7 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   // 5. Watchlist & Dangerous People Feed
-  app.get(['/api/v1/public/watchlist', '/api/public/watchlist', '/api/public/dangerous'], async (req, res) => {
+  app.get(['/api/public/watchlist', '/api/public/dangerous'], async (req, res) => {
     try {
       const limit = Math.min(parseInt(req.query.limit as string) || 50, 1000);
       const severity = req.query.severity as string;
@@ -604,15 +606,6 @@ const findUserByQuery = sharedFindUserByQuery;
 
       const combined = [...formattedCases, ...formattedUsers.filter(Boolean)].slice(0, limit);
 
-      // If calling /api/v1/public/watchlist, return enveloped JSON
-      if (req.path.startsWith('/api/v1')) {
-        return res.json({
-          count: combined.length,
-          entries: combined
-        });
-      }
-      
-      // Legacy routes return raw list
       res.json(combined);
     } catch (e) {
       res.status(500).json({ error: 'Failed to fetch watchlist' });
@@ -620,9 +613,9 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   // 6. Watchlist Individual Threat Dossier
-  app.get(['/api/v1/public/watchlist/:userId', '/api/public/dangerous/:id'], async (req, res) => {
+  app.get('/api/public/dangerous/:id', async (req, res) => {
     try {
-      const id = req.params.userId || req.params.id;
+      const id = req.params.id;
       const { user, banCase } = await findUserByQuery(id);
       
       if (banCase && banCase.isDangerous) {
@@ -760,7 +753,7 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   // 7. Public Incident Report Submission
-  app.post(['/api/v1/public/report', '/api/public/report'], submissionLimiter, async (req, res) => {
+  app.post('/api/public/report', submissionLimiter, async (req, res) => {
     try {
       const { targetUserId, reason, evidence, reporterUserId, reporterEmail, vrchatUsername, vrchatAccount, customBanlistId } = req.body;
       if (!targetUserId || !reason) {
@@ -796,7 +789,7 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   // 8. Public Ban Appeal Submission
-  app.post(['/api/v1/public/appeal', '/api/appeal'], submissionLimiter, async (req, res) => {
+  app.post('/api/appeal', submissionLimiter, async (req, res) => {
     try {
       const { userId, email, reason, vrchatAccount, evidence } = req.body;
       if (!userId || !email || !reason) {
@@ -828,7 +821,7 @@ const findUserByQuery = sharedFindUserByQuery;
 
   // 9. Public Appeal Status Check — requires the appeal's access token so
   // arbitrary observers cannot enumerate who has appealed or read staff notes.
-  app.get(['/api/v1/public/appeal-status/:userId', '/api/appeal/status/:userId'], async (req, res) => {
+  app.get('/api/appeal/status/:userId', async (req, res) => {
     try {
       const userId = (req.params.userId || '').trim();
       const latestAppeal = await Appeal.findOne({ userId }).select('+accessToken').sort({ createdAt: -1 });
@@ -856,7 +849,7 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   // Public stats endpoint
-  app.get(['/api/public/stats', '/api/v1/public/stats', '/api/stats'], async (req, res) => {
+  app.get(['/api/public/stats', '/api/stats'], async (req, res) => {
     try {
       const [activeBanCases, activeBanCasesDocs, guildCount, trustedUserCount, totalUsersInDb] = await Promise.all([
         BanCase.find({ status: 'active' }).lean(),
@@ -1710,7 +1703,7 @@ const findUserByQuery = sharedFindUserByQuery;
       { new: true }
     );
     if (user) {
-      enforceGlobalBan(user.id, reason);
+      void enqueueEnforcement('discord-ban', { userId: user.id, reason }, user.id);
       await new Log({
         action: 'UPDATE_BAN_REASON',
         adminId: req.user.username,
@@ -1882,6 +1875,80 @@ const findUserByQuery = sharedFindUserByQuery;
 
   app.delete('/api/admin/api-keys/:id', authenticateToken, isModOrAdmin, handleRevokeKeyEndpoint);
   app.post('/api/admin/api-keys/:id/revoke', authenticateToken, isModOrAdmin, handleRevokeKeyEndpoint);
+
+  // Direct key issuance — admin-only. Unlike the public application flow (which
+  // is limited to read/write tiers), staff can issue any scope here including
+  // 'admin' keys with full enforcement access. The plaintext key is returned
+  // exactly once; only its hash is stored.
+  app.post('/api/admin/api-keys', authenticateToken, isAdmin, async (req: any, res) => {
+    try {
+      const botName = String(req.body?.botName || '').trim();
+      const botId = String(req.body?.botId || '').trim() || 'staff-issued';
+      const ownerEmail = String(req.body?.ownerEmail || '').trim().toLowerCase();
+      const scope = ['read', 'write', 'admin'].includes(req.body?.scope) ? req.body.scope : 'admin';
+
+      if (!botName) {
+        return res.status(400).json({ error: 'botName is required' });
+      }
+
+      const key = `bs_${cryptoNode.randomBytes(24).toString('hex')}`;
+      const doc = await new ApiKey({
+        keyHash: hashSecret(key),
+        keyPrefix: key.slice(0, 12),
+        botName,
+        botId,
+        ownerEmail: ownerEmail || undefined,
+        scope
+      }).save();
+
+      await new Log({
+        action: 'API_KEY_ISSUED',
+        adminId: req.user?.username || req.user?.id || 'Admin',
+        targetId: botId,
+        details: `Staff-issued ${scope} API key for ${botName}${ownerEmail ? ` (${ownerEmail})` : ''}`
+      }).save().catch(() => null);
+
+      res.status(201).json({
+        success: true,
+        key,
+        keyPrefix: doc.keyPrefix,
+        scope: doc.scope,
+        botName: doc.botName,
+        botId: doc.botId,
+        id: doc._id,
+        message: 'Store this key securely — it is shown only once and cannot be recovered.'
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to issue API key' });
+    }
+  });
+
+  // Change a key's scope — admin-only. Used to promote community keys to admin
+  // or demote them without reissuing.
+  app.patch('/api/admin/api-keys/:id/scope', authenticateToken, isAdmin, async (req: any, res) => {
+    try {
+      const scope = req.body?.scope;
+      if (!['read', 'write', 'admin'].includes(scope)) {
+        return res.status(400).json({ error: 'scope must be read, write, or admin' });
+      }
+      const key = await ApiKey.findByIdAndUpdate(req.params.id, { $set: { scope } }, { new: true });
+      if (!key) return res.status(404).json({ error: 'API key not found' });
+
+      await new Log({
+        action: 'API_KEY_SCOPE_CHANGED',
+        adminId: req.user?.username || req.user?.id || 'Admin',
+        targetId: key.botId || key._id.toString(),
+        details: `Changed API key scope for ${key.botName} to ${scope}`
+      }).save().catch(() => null);
+
+      const obj: any = key.toObject();
+      delete obj.key;
+      delete obj.keyHash;
+      res.json({ success: true, key: obj });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to update key scope' });
+    }
+  });
   app.post('/api/admin/reports/:id/action', authenticateToken, isModOrAdmin, async (req: any, res) => {
     const { status, adminNotes } = req.body;
     const report = await Report.findById(req.params.id);
@@ -1971,24 +2038,23 @@ const findUserByQuery = sharedFindUserByQuery;
       const discordIdMatch = report.reporterUserId ? report.reporterUserId.match(/(\d{17,20})/) : null;
       const rawDiscordUserId = discordIdMatch ? discordIdMatch[1] : (report.reporterUserId && /^\d{17,20}$/.test(report.reporterUserId) ? report.reporterUserId : null);
 
+      // Reporter notifications are fire-and-forget so the review action returns fast
       if (rawDiscordUserId && client) {
-        try {
-          const outcomeMessage = status === 'reviewed'
-            ? `🛡️ **BeSafe Network: Safety Report Outcome**\n\nThank you for submitting a report. Your intelligence submission regarding Subject **${report.targetUserId}** has been processed.\n\n**OUTCOME:** ENFORCEMENT ACTION TAKEN\n\nBased on your evidence, our administrative team has issued a global ban case for this subject. Your contribution helps keep the ecosystem safe.`
-            : `🛡️ **BeSafe Network: Safety Report Outcome**\n\nThank you for submitting a report. Your intelligence submission regarding Subject **${report.targetUserId}** has been processed.\n\n**OUTCOME:** NO ACTION TAKEN (DISMISSED)\n\nAfter careful review, our administrative team has determined that the provided evidence was insufficient for global enforcement action. This report has been archived.`;
-          await serviceClient.sendDiscordDM(rawDiscordUserId, outcomeMessage);
-        } catch (e) {
-          console.error(`Failed to DM report outcome to Discord reporter ${report.reporterUserId}:`, e);
-        }
+        const outcomeMessage = status === 'reviewed'
+          ? `🛡️ **BeSafe Network: Safety Report Outcome**\n\nThank you for submitting a report. Your intelligence submission regarding Subject **${report.targetUserId}** has been processed.\n\n**OUTCOME:** ENFORCEMENT ACTION TAKEN\n\nBased on your evidence, our administrative team has issued a global ban case for this subject. Your contribution helps keep the ecosystem safe.`
+          : `🛡️ **BeSafe Network: Safety Report Outcome**\n\nThank you for submitting a report. Your intelligence submission regarding Subject **${report.targetUserId}** has been processed.\n\n**OUTCOME:** NO ACTION TAKEN (DISMISSED)\n\nAfter careful review, our administrative team has determined that the provided evidence was insufficient for global enforcement action. This report has been archived.`;
+        void serviceClient.sendDiscordDM(rawDiscordUserId, outcomeMessage)
+          .catch((e: any) => console.error(`Failed to DM report outcome to Discord reporter ${report.reporterUserId}:`, e));
       }
 
       if (report.reporterEmail && report.reporterEmail.includes('@') && !report.reporterEmail.endsWith('@discord.user') && !report.reporterEmail.endsWith('@besafe.network')) {
-        try {
-          const emailData = EmailTemplates.getReportOutcomeEmail(report.targetUserId, status);
-          await sendMail(report.reporterEmail, emailData.subject, emailData.text, emailData.html);
-        } catch (e) {
-          console.error('Failed to send report outcome email:', e);
-        }
+        const reporterEmail = report.reporterEmail;
+        void Promise.resolve()
+          .then(async () => {
+            const emailData = EmailTemplates.getReportOutcomeEmail(report.targetUserId, status);
+            await sendMail(reporterEmail, emailData.subject, emailData.text, emailData.html);
+          })
+          .catch((e) => console.error('Failed to send report outcome email:', e));
       }
 
       await new Log({
@@ -2247,7 +2313,7 @@ const findUserByQuery = sharedFindUserByQuery;
       const oldBannedAt = user?.bannedAt;
 
       const trustedUnbanReason = `Granted Trusted Whitelist (${reason || 'No reason specified'})`;
-      if (wasBanned) await enforceGlobalUnban(userId, trustedUnbanReason);
+      if (wasBanned) await enqueueEnforcement('discord-unban', { userId, unbanReason: trustedUnbanReason }, userId);
 
       if (!user) {
         user = new User({ id: userId });
@@ -2559,7 +2625,7 @@ const findUserByQuery = sharedFindUserByQuery;
             unbanReason || 'Manual Admin Unban'
           );
         } else {
-          await serviceClient.unbanVRChatUser(rawId);
+          await enqueueEnforcement('vrchat-unban', { vrchatUserId: rawId }, rawId);
         }
       } else {
         await recordUnbanAndUnbanUser(

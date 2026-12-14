@@ -38,7 +38,7 @@ export default function ApiKeyApplication() {
     serverCount: '1',
     developerEmail: '',
     purpose: '',
-    tier: 'Developer & Community API'
+    tier: 'read'
   });
   const [loading, setLoading] = useState(false);
   const [submittedData, setSubmittedData] = useState<ApplicationSubmissionResult | null>(null);
@@ -75,15 +75,16 @@ export default function ApiKeyApplication() {
     setError('');
 
     try {
-      const res = await fetch('/api/v1/public/api-key/apply', {
+      const res = await fetch('/api/v2/keys/apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          botName: formData.botName.trim(),
-          botId: formData.botId.trim() || 'Web / Multi-Platform App',
+          projectName: formData.botName.trim(),
+          ownerDiscordId: formData.botId.trim() || 'Web / Multi-Platform App',
           serverCount: Math.max(1, parseInt(formData.serverCount, 10) || 1),
-          developerEmail: formData.developerEmail.trim(),
-          purpose: `[${formData.tier}] ${formData.purpose.trim()}`
+          contactEmail: formData.developerEmail.trim(),
+          intendedUse: formData.purpose.trim(),
+          tier: formData.tier
         })
       });
 
@@ -120,7 +121,7 @@ export default function ApiKeyApplication() {
       const param = q.includes('@')
         ? `email=${encodeURIComponent(q)}`
         : `requestId=${encodeURIComponent(q)}`;
-      const res = await fetch(`/api/v1/public/api-key/status?${param}`);
+      const res = await fetch(`/api/v2/keys/status?${param}`);
       const data = await res.json();
       if (!res.ok) {
         setLookupError(data.error || 'Unable to check status');
@@ -152,7 +153,7 @@ export default function ApiKeyApplication() {
             Request a Developer API Key
           </h1>
           <p className="font-mono text-sm md:text-base opacity-85 leading-relaxed">
-            All <code className="bg-zinc-800 px-1.5 py-0.5 text-amber-400">/api/v1/*</code> developer endpoints require an active API key passed via the <code className="bg-zinc-800 px-1.5 py-0.5 text-emerald-400">x-api-key</code> header. Only the Geo Compliance endpoints (<code className="bg-zinc-800 px-1.5 py-0.5 text-blue-400">/api/geo</code> & <code className="bg-zinc-800 px-1.5 py-0.5 text-blue-400">/api/v1/geo</code>) are open without a key.
+            All <code className="bg-zinc-800 px-1.5 py-0.5 text-amber-400">/api/v2/*</code> developer endpoints require an active API key passed via the <code className="bg-zinc-800 px-1.5 py-0.5 text-emerald-400">x-api-key</code> header. Keys are issued in two scopes: <strong>read-only</strong> (safety intelligence) and <strong>read/write</strong> (full enforcement). Only the Geo Compliance endpoints (<code className="bg-zinc-800 px-1.5 py-0.5 text-blue-400">/api/geo</code>) are open without a key.
           </p>
           <div className="flex flex-wrap gap-3 pt-2">
             <Link
@@ -182,7 +183,7 @@ export default function ApiKeyApplication() {
           </div>
           <h3 className="font-mono font-black text-sm uppercase">Safety, Watchlist & Reputation API</h3>
           <p className="font-mono text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-            Includes <code className="text-[11px]">/api/v1/public/check/:id</code>, <code className="text-[11px]">/api/v1/public/user/:id</code>, <code className="text-[11px]">/api/v1/public/watchlist</code>, <code className="text-[11px]">/api/v1/public/lookup/:query</code>, and <code className="text-[11px]">/api/v1/banlists/*</code>.
+            Includes <code className="text-[11px]">/api/v2/users/:id</code>, <code className="text-[11px]">/api/v2/users/:id/check</code>, <code className="text-[11px]">/api/v2/watchlist</code>, <code className="text-[11px]">/api/v2/lookup</code>, and <code className="text-[11px]">/api/v2/banlists/*</code>.
           </p>
         </div>
 
@@ -195,7 +196,7 @@ export default function ApiKeyApplication() {
           </div>
           <h3 className="font-mono font-black text-sm uppercase">Partner Bot & Guild Automation</h3>
           <p className="font-mono text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-            Includes <code className="text-[11px]">/api/v1/private/ban</code>, <code className="text-[11px]">/api/v1/private/unban</code>, <code className="text-[11px]">/api/v1/private/verify</code>, <code className="text-[11px]">/api/v1/guilds/:id/settings</code>, and unlimited rate limits.
+            Includes everything in read-only plus <code className="text-[11px]">/api/v2/reports</code>, <code className="text-[11px]">/api/v2/appeals</code>, and <code className="text-[11px]">/api/v2/users/:id/reputation</code>. Enforcement endpoints (bans, guild sync) require a staff-issued admin key. All tiers have unlimited rate limits.
           </p>
         </div>
 
@@ -208,7 +209,7 @@ export default function ApiKeyApplication() {
           </div>
           <h3 className="font-mono font-black text-sm uppercase">Geo Compliance & Age Rules</h3>
           <p className="font-mono text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-            <code className="text-[11px]">/api/geo</code>, <code className="text-[11px]">/api/v1/geo</code>, and <code className="text-[11px]">/api/geo/rules</code> remain publicly accessible without an API key for instant regional compliance checks.
+            <code className="text-[11px]">/api/geo</code> and <code className="text-[11px]">/api/geo/rules</code> remain publicly accessible without an API key for instant regional compliance checks.
           </p>
         </div>
       </div>
@@ -271,7 +272,7 @@ export default function ApiKeyApplication() {
                       serverCount: '1',
                       developerEmail: '',
                       purpose: '',
-                      tier: 'Developer & Community API'
+                      tier: 'read'
                     });
                   }}
                   className="border-2 border-[#141414] dark:border-zinc-600 px-6 py-3 font-mono text-xs font-bold uppercase tracking-widest hover:bg-[#141414] hover:text-[#E4E3E0] transition-all cursor-pointer"
@@ -363,9 +364,8 @@ export default function ApiKeyApplication() {
                     onChange={(e) => setFormData({ ...formData, tier: e.target.value })}
                     className="w-full bg-zinc-50 dark:bg-zinc-800 border-2 border-[#141414] dark:border-zinc-600 p-3 font-mono text-xs focus:outline-none focus:border-indigo-600"
                   >
-                    <option value="Developer & Community API">Developer & Community Read/Check API (/api/v1/public/* & /api/v1/banlists/*)</option>
-                    <option value="Partner Bot Full Sync">Partner Bot Full Sync (/api/v1/private/* & /api/v1/guilds/*)</option>
-                    <option value="VRChat Group Defense">VRChat Group Automated Defense Integration</option>
+                    <option value="read">Read-Only — safety checks, lookups, watchlist & banlist access</option>
+                    <option value="write">Read/Write — file reports, appeals & reputation adjustments</option>
                   </select>
                 </div>
 
@@ -499,14 +499,14 @@ export default function ApiKeyApplication() {
               <Code2 className="w-4 h-4" /> Using Your API Key
             </h3>
             <p className="font-mono text-xs opacity-80 leading-relaxed">
-              Once approved, pass your API key in the <code className="text-emerald-400">x-api-key</code> header or <code className="text-emerald-400">Authorization: Bearer</code> header on any <code className="text-amber-300">/api/v1/*</code> request:
+              Once approved, pass your API key in the <code className="text-emerald-400">x-api-key</code> header or <code className="text-emerald-400">Authorization: Bearer</code> header on any <code className="text-amber-300">/api/v2/*</code> request:
             </p>
             <pre className="bg-zinc-950 border border-zinc-800 p-3.5 text-[11px] font-mono text-zinc-200 overflow-x-auto">
-{`curl -X GET "${typeof window !== 'undefined' ? window.location.origin : 'https://api.besafenetwork.org'}/api/v1/public/check/123456789012345678" \\
+{`curl -X GET "${typeof window !== 'undefined' ? window.location.origin : 'https://besafe-network.com'}/api/v2/users/123456789012345678/check" \\
   -H "x-api-key: bs_your_approved_api_key"`}
             </pre>
             <p className="font-mono text-[11px] opacity-60">
-              Note: Regional age compliance queries to <code className="text-blue-400">/api/geo</code> or <code className="text-blue-400">/api/v1/geo</code> do not require an API key.
+              Note: Regional age compliance queries to <code className="text-blue-400">/api/geo</code> do not require an API key.
             </p>
           </div>
         </div>

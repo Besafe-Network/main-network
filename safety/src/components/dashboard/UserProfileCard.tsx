@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   User, 
   Shield, 
@@ -32,6 +32,10 @@ export const UserProfileCard: React.FC<UserProfileCardProps> = ({
   onNavigateTab
 }) => {
   const [isEditing, setIsEditing] = useState(false);
+  const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
+
+  // A refreshed avatar URL should be retried even if a previous one failed
+  useEffect(() => setAvatarLoadFailed(false), [profile?.avatarUrl]);
   const [displayName, setDisplayName] = useState(profile?.displayName || '');
   const [avatarUrl, setAvatarUrl] = useState(profile?.avatarUrl || '');
   const [bio, setBio] = useState(profile?.bio || '');
@@ -122,14 +126,12 @@ export const UserProfileCard: React.FC<UserProfileCardProps> = ({
           <div className="flex items-end gap-4">
             <div className="relative group">
               <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-zinc-800 border-4 border-[#18181B] overflow-hidden flex items-center justify-center shadow-lg text-zinc-400 font-bold text-2xl font-mono">
-                {profile.avatarUrl ? (
+                {profile.avatarUrl && !avatarLoadFailed ? (
                   <img 
                     src={profile.avatarUrl} 
                     alt={profile.displayName || profile.username}
                     className="w-full h-full object-cover"
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).style.display = 'none';
-                    }}
+                    onError={() => setAvatarLoadFailed(true)}
                   />
                 ) : (
                   <User className="w-10 h-10 sm:w-12 sm:h-12 text-zinc-500" />

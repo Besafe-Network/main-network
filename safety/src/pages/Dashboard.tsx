@@ -381,6 +381,11 @@ export default function Dashboard() {
   const [apiKeyRequests, setApiKeyRequests] = useState<any[]>([]);
   const [activeApiKeys, setActiveApiKeys] = useState<any[]>([]);
   const [revokingKey, setRevokingKey] = useState<{ id: string; botName: string; botId: string; key: string } | null>(null);
+  const [showCreateKeyForm, setShowCreateKeyForm] = useState(false);
+  const [createKeyForm, setCreateKeyForm] = useState({ botName: '', botId: '', ownerEmail: '', scope: 'admin' });
+  const [isCreatingKey, setIsCreatingKey] = useState(false);
+  const [newlyIssuedKey, setNewlyIssuedKey] = useState<{ key: string; botName: string; scope: string } | null>(null);
+  const [issuedKeyCopied, setIssuedKeyCopied] = useState(false);
   const [revocationReasonInput, setRevocationReasonInput] = useState('');
   const [isRevokingKey, setIsRevokingKey] = useState(false);
   const [systemConfig, setSystemConfig] = useState<any>(null);
@@ -2046,8 +2051,72 @@ export default function Dashboard() {
     }
   };
 
+  const handleCreateApiKey = async () => {
+    const token = localStorage.getItem('gg_token');
+    if (!createKeyForm.botName.trim()) {
+      setError('An application or bot name is required to issue a key.');
+      return;
+    }
+    setIsCreatingKey(true);
+    setError('');
+    try {
+      const res = await fetch('/api/admin/api-keys', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          botName: createKeyForm.botName.trim(),
+          botId: createKeyForm.botId.trim(),
+          ownerEmail: createKeyForm.ownerEmail.trim(),
+          scope: createKeyForm.scope
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.key) {
+        setNewlyIssuedKey({ key: data.key, botName: data.botName, scope: data.scope });
+        setIssuedKeyCopied(false);
+        setShowCreateKeyForm(false);
+        setCreateKeyForm({ botName: '', botId: '', ownerEmail: '', scope: 'admin' });
+        fetchDashboardData(token!, role);
+      } else {
+        setError(data.error || 'Failed to issue API key.');
+      }
+    } catch (err) {
+      setError('Connection error while issuing API key.');
+    } finally {
+      setIsCreatingKey(false);
+    }
+  };
+
+  const handleUpdateKeyScope = async (id: string, scope: string) => {
+    const token = localStorage.getItem('gg_token');
+    try {
+      const res = await fetch(`/api/admin/api-keys/${id}/scope`, {
+        method: 'PATCH',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ scope })
+      });
+      if (res.ok) {
+        setSuccessMessage(`Key scope updated to ${scope}.`);
+        fetchDashboardData(token!, role);
+        setTimeout(() => setSuccessMessage(''), 3000);
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || 'Failed to update key scope.');
+      }
+    } catch (err) {
+      setError('Connection error while updating key scope.');
+    }
+  };
+
   const handleActionApiKeyRequest = async (id: string, status: 'approved' | 'rejected') => {
     const token = localStorage.getItem('gg_token');
+    setError('');
     try {
       const res = await fetch(`/api/admin/api-key-requests/${id}/action`, {
         method: 'POST',
@@ -2058,9 +2127,16 @@ export default function Dashboard() {
         body: JSON.stringify({ status })
       });
       if (res.ok) {
+        setSuccessMessage(`Key request ${status}.`);
+        setTimeout(() => setSuccessMessage(''), 3000);
         fetchDashboardData(token!, role);
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || `Failed to ${status === 'approved' ? 'approve' : 'reject'} key request (${res.status}).`);
       }
-    } catch (err) {}
+    } catch (err) {
+      setError('Connection error while updating key request.');
+    }
   };
 
   const handleManualBan = async (e: React.FormEvent) => {
@@ -5931,7 +6007,12 @@ export default function Dashboard() {
                     <div key={req._id} className="py-4 space-y-3">
                       <div className="flex justify-between items-start">
                         <div>
-                          <p className="font-bold text-sm tracking-tight">{req.botName || req.applicationName || 'Unknown Platform'}</p>
+                          <p className="font-bold text-sm tracking-tight flex items-center gap-2">
+                            {req.botName || req.applicationName || 'Unknown Platform'}
+                            <span className={`font-mono text-[9px] px-1.5 py-0.5 rounded font-bold uppercase ${(req.requestedScope || 'write') === 'write' ? 'bg-rose-100 text-rose-700' : 'bg-sky-100 text-sky-700'}`}>
+                              {(req.requestedScope || 'write') === 'write' ? 'Read/Write' : 'Read-Only'}
+                            </span>
+                          </p>
                           <span className="font-mono text-[9px] text-zinc-400 block mt-0.5">Applicant: {req.botId || req.discordId} | Email: {req.developerEmail || req.contactEmail}</span>
                         </div>
                         <div className="flex gap-2">
@@ -5960,9 +6041,80 @@ export default function Dashboard() {
 
               {/* ACTIVE TOKENS */}
               <div className="bg-white rounded-2xl border border-zinc-200/80 p-6 shadow-sm space-y-4">
-                <h3 className="font-black text-sm uppercase tracking-wider text-neutral-800 flex items-center gap-2">
-                  <Fingerprint className="w-4 h-4 text-indigo-500" /> Active API Keys
-                </h3>
+                <div className="flex items-center justify-between">
+                  <h3 className="font-black text-sm uppercase tracking-wider text-neutral-800 flex items-center gap-2">
+                    <Fingerprint className="w-4 h-4 text-indigo-500" /> Active API Keys
+                  </h3>
+                  {role === 'admin' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateKeyForm(!showCreateKeyForm)}
+                      className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[10px] font-mono font-bold uppercase transition-all shadow-xs cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Plus className="w-3 h-3" /> {showCreateKeyForm ? 'Close' : 'Issue Key'}
+                    </button>
+                  )}
+                </div>
+
+                {showCreateKeyForm && role === 'admin' && (
+                  <div className="bg-indigo-50/60 border border-indigo-200 rounded-xl p-4 space-y-3">
+                    <p className="font-mono text-[10px] text-indigo-800 uppercase font-bold">Staff Direct Issuance — admin keys carry full enforcement permissions and bypass the public application review.</p>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-mono font-bold uppercase text-zinc-500 mb-1">Application / Bot Name *</label>
+                        <input
+                          type="text"
+                          value={createKeyForm.botName}
+                          onChange={(e) => setCreateKeyForm({ ...createKeyForm, botName: e.target.value })}
+                          placeholder="e.g. BeSafe Guard Bot"
+                          className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs font-mono focus:outline-none focus:border-indigo-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-mono font-bold uppercase text-zinc-500 mb-1">Owner Discord ID</label>
+                        <input
+                          type="text"
+                          value={createKeyForm.botId}
+                          onChange={(e) => setCreateKeyForm({ ...createKeyForm, botId: e.target.value })}
+                          placeholder="Optional snowflake"
+                          className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs font-mono focus:outline-none focus:border-indigo-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-mono font-bold uppercase text-zinc-500 mb-1">Contact Email</label>
+                        <input
+                          type="email"
+                          value={createKeyForm.ownerEmail}
+                          onChange={(e) => setCreateKeyForm({ ...createKeyForm, ownerEmail: e.target.value })}
+                          placeholder="Optional — used for revocation notices"
+                          className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs font-mono focus:outline-none focus:border-indigo-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-mono font-bold uppercase text-zinc-500 mb-1">Key Scope</label>
+                        <select
+                          value={createKeyForm.scope}
+                          onChange={(e) => setCreateKeyForm({ ...createKeyForm, scope: e.target.value })}
+                          className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs font-mono focus:outline-none focus:border-indigo-500"
+                        >
+                          <option value="admin">Admin — full enforcement (bans, guilds, banlists)</option>
+                          <option value="write">Read/Write — reports, appeals, reputation</option>
+                          <option value="read">Read-Only — safety intelligence</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={handleCreateApiKey}
+                        disabled={isCreatingKey}
+                        className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-mono font-bold uppercase transition-all shadow-xs disabled:opacity-50 cursor-pointer flex items-center gap-2"
+                      >
+                        {isCreatingKey ? (<><RefreshCw className="w-3.5 h-3.5 animate-spin" /> Issuing...</>) : 'Issue Key'}
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse font-mono">
                     <thead>
@@ -5970,6 +6122,7 @@ export default function Dashboard() {
                         <th className="py-3 px-4">Application</th>
                         <th className="py-3 px-4">Key Token</th>
                         <th className="py-3 px-4">Owner Snowflake</th>
+                        <th className="py-3 px-4">Scope</th>
                         <th className="py-3 px-4">Status</th>
                         <th className="py-3 px-4 text-right">Actions</th>
                       </tr>
@@ -5978,8 +6131,37 @@ export default function Dashboard() {
                       {activeApiKeys.map((k: any) => (
                         <tr key={k._id} className="hover:bg-zinc-50/50">
                           <td className="py-3 px-4 font-bold text-zinc-800">{k.botName || k.applicationName || 'Unknown Platform'}</td>
-                          <td className="py-3 px-4 text-zinc-400 select-all font-mono">{(k.key || '').slice(0, 16)}••••••••</td>
+                          <td className="py-3 px-4 text-zinc-400 select-all font-mono">{k.keyPrefix || (k.key || '').slice(0, 12) || 'bs_•••'}••••••••</td>
                           <td className="py-3 px-4 text-zinc-500 font-mono">{k.botId || k.discordId}</td>
+                          <td className="py-3 px-4">
+                            {role === 'admin' ? (
+                              <select
+                                value={k.scope || 'write'}
+                                onChange={(e) => handleUpdateKeyScope(k._id, e.target.value)}
+                                className={`text-[9px] font-mono font-bold uppercase px-1.5 py-1 rounded border cursor-pointer ${
+                                  (k.scope || 'write') === 'admin'
+                                    ? 'bg-purple-50 text-purple-700 border-purple-200'
+                                    : (k.scope || 'write') === 'write'
+                                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                      : 'bg-sky-50 text-sky-700 border-sky-200'
+                                }`}
+                              >
+                                <option value="admin">Admin</option>
+                                <option value="write">Read/Write</option>
+                                <option value="read">Read-Only</option>
+                              </select>
+                            ) : (
+                              <span className={`text-[9px] font-mono font-bold uppercase px-2 py-0.5 rounded ${
+                                (k.scope || 'write') === 'admin'
+                                  ? 'bg-purple-50 text-purple-700'
+                                  : (k.scope || 'write') === 'write'
+                                    ? 'bg-rose-50 text-rose-700'
+                                    : 'bg-sky-50 text-sky-700'
+                              }`}>
+                                {(k.scope || 'write') === 'admin' ? 'Admin' : (k.scope || 'write') === 'write' ? 'Read/Write' : 'Read-Only'}
+                              </span>
+                            )}
+                          </td>
                           <td className="py-3 px-4">
                             <span className="bg-emerald-50 text-emerald-700 text-[9px] px-2 py-0.5 rounded font-bold uppercase">Provisioned</span>
                           </td>
@@ -8431,6 +8613,55 @@ export default function Dashboard() {
                   )}
                 </button>
               </div>
+            </motion.div>
+          </div>
+        )}
+
+        {newlyIssuedKey && (
+          <div className="fixed inset-0 bg-black/70 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white dark:bg-[#1A1A1A] border-4 border-[#141414] dark:border-[#3F3F46] max-w-lg w-full p-6 space-y-5 shadow-[-8px_8px_0px_0px_rgba(20,20,20,1)] dark:shadow-[-8px_8px_0px_0px_rgba(255,255,255,0.1)] text-[#141414] dark:text-[#E4E3E0]"
+            >
+              <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 border-b border-zinc-200 dark:border-zinc-800 pb-3">
+                <Fingerprint className="w-5 h-5" />
+                <h3 className="font-mono text-base font-bold uppercase tracking-tight">API Key Issued — Save It Now</h3>
+              </div>
+
+              <div className="space-y-3 font-mono text-xs">
+                <p className="text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                  Key for <span className="font-bold text-zinc-900 dark:text-zinc-100">{newlyIssuedKey.botName}</span>
+                  {' '}(<span className="font-bold uppercase">{newlyIssuedKey.scope}</span> scope) — this is the
+                  <span className="font-bold text-red-600 dark:text-red-400"> only time </span>
+                  the full key is shown. It is stored as a hash and cannot be recovered.
+                </p>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 p-3 bg-zinc-950 text-emerald-400 rounded-lg text-[11px] break-all select-all border border-zinc-800">
+                    {newlyIssuedKey.key}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(newlyIssuedKey.key).catch(() => null);
+                      setIssuedKeyCopied(true);
+                      setTimeout(() => setIssuedKeyCopied(false), 2000);
+                    }}
+                    className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[10px] font-mono font-bold uppercase transition-all cursor-pointer whitespace-nowrap"
+                  >
+                    {issuedKeyCopied ? 'Copied!' : 'Copy'}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setNewlyIssuedKey(null)}
+                className="w-full py-2.5 border-2 border-[#141414] dark:border-[#3F3F46] font-mono text-xs uppercase font-bold hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              >
+                I Have Stored The Key Securely
+              </button>
             </motion.div>
           </div>
         )}

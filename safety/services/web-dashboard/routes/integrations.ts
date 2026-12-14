@@ -66,6 +66,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
   getVRChatAuthHeadersForBot,
   getVRChatAuthHeaders,
   enforceGlobalBan,
+  enqueueEnforcement,
   enforceGlobalUnban,
   enforceCustomBanlistEntry,
   unbanCustomBanlistEntry,
@@ -98,21 +99,6 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
 // --- External API Authentication Middleware ---
   // Partner Bot API rate limits are UNLIMITED (no throttling or requests/min caps)
-  const extractApiKeyFromRequest = (req: any): string | null => {
-    const headerKey = req.headers['x-api-key'] || req.headers['x-enterprise-token'];
-    if (headerKey && typeof headerKey === 'string' && headerKey.trim()) {
-      return headerKey.trim();
-    }
-    const authHeader = req.headers['authorization'];
-    if (authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-      const candidate = authHeader.substring(7).trim();
-      // If it looks like an API key (bs_... or ent_live_...) or not a 3-part JWT, treat as API key candidate
-      if (candidate && (candidate.startsWith('bs_') || candidate.startsWith('ent_') || candidate.split('.').length !== 3)) {
-        return candidate;
-      }
-    }
-    return null;
-  };
 
   // Keys are stored as SHA-256 hashes. Look up by hash; if a legacy plaintext
   // key matches, migrate it to hashed storage on the spot.
@@ -152,320 +138,8 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     return obj;
   };
 
-  const authenticateApiKey = async (req: any, res: any, next: any) => {
-    const apiKey = extractApiKeyFromRequest(req);
-    if (!apiKey) {
-      return res.status(401).json({
-        error: 'API key required. Provide your Developer API key in the x-api-key header or apply for one at /request-api-key.'
-      });
-    }
-
-    const keyDoc = await findApiKeyBySecret(apiKey);
-    if (keyDoc) {
-      if (keyDoc.isRevoked) {
-        return res.status(403).json({ error: `API key revoked. Reason: ${keyDoc.revocationReason || 'No reason provided'}` });
-      }
-      keyDoc.lastUsedAt = new Date();
-      await keyDoc.save().catch(() => null);
-      req.apiKey = keyDoc;
-      return next();
-    }
-
-    const entDoc = await findEndpointBySecret(apiKey);
-    if (entDoc) {
-      if (!entDoc.isActive) {
-        return res.status(403).json({ error: 'Enterprise API key is currently inactive or paused.' });
-      }
-      req.enterpriseEndpoint = entDoc;
-      req.apiKey = { key: apiKey, botName: entDoc.name, botId: entDoc._id.toString(), ownerEmail: entDoc.developerEmail };
-      return next();
-    }
-
-    return res.status(403).json({
-      error: 'Invalid API key. An active registered Developer API key is required. Apply for one at /request-api-key.'
-    });
-  };
-
-  // Self-service enterprise endpoint keys only grant read/age-verify access; privileged partner routes need a staff-issued ApiKey.
-  const authenticatePartnerApiKey = (req: any, res: any, next: any) => authenticateApiKey(req, res, () => {
-    if (req.enterpriseEndpoint) {
-      return res.status(403).json({ error: 'Enterprise API keys cannot use partner bot endpoints. Use a staff-issued partner API key.' });
-    }
-    next();
-  });
-
-  const authenticateApiKeyOrToken = async (req: any, res: any, next: any) => {
-    const apiKey = extractApiKeyFromRequest(req);
-    if (apiKey) {
-      const keyDoc = await findApiKeyBySecret(apiKey);
-      if (keyDoc) {
-        if (keyDoc.isRevoked) {
-          return res.status(403).json({ error: `API key revoked. Reason: ${keyDoc.revocationReason || 'No reason provided'}` });
-        }
-        keyDoc.lastUsedAt = new Date();
-        await keyDoc.save().catch(() => null);
-        req.apiKey = keyDoc;
-        return next();
-      }
-
-      return res.status(403).json({ error: 'Invalid API key. An active staff-issued partner API key is required.' });
-    }
-
-    const authHeader = req.headers['authorization'];
-    const token = authHeader && authHeader.split(' ')[1];
-    if (token) {
-      return jwt.verify(token, getJwtSecret(), (err: any, user: any) => {
-        if (!err && user) {
-          req.user = user;
-          return next();
-        }
-        return res.status(403).json({ error: 'Invalid authentication credentials' });
-      });
-    }
-
-    return res.status(401).json({ error: 'Authentication required. Provide an active x-api-key header or Bearer token.' });
-  };
 
   // Enforce API key requirement on all /api/v1/* endpoints except Geo Compliance and API Key Application routes
-  app.use('/api/v1', async (req: any, res: any, next: any) => {
-    const subPath = (req.path || '').toLowerCase().replace(/\/+$/, '') || '/';
-
-    // 1. Geo Compliance endpoints are public and do not require an API key
-    if (
-      subPath === '/geo' ||
-      subPath.startsWith('/geo/') ||
-      subPath === '/public/geo' ||
-      subPath.startsWith('/public/geo/')
-    ) {
-      return next();
-    }
-
-    // 2. Developer API key application & status lookup endpoints do not require an existing API key
-    if (
-      subPath === '/public/apply-key' ||
-      subPath === '/public/api-key/apply' ||
-      subPath === '/public/api-key/status'
-    ) {
-      return next();
-    }
-
-    // 3. Enterprise webhook portal UI management endpoints (/api/v1/enterprise/endpoints*)
-    if (subPath === '/enterprise/endpoints' || subPath.startsWith('/enterprise/endpoints/')) {
-      return next();
-    }
-
-    // 4. All other /api/v1/* developer endpoints require a valid API key
-    return authenticateApiKey(req, res, next);
-  });
-
-  // --- Partner Bot API (Protected by x-api-key) ---
-  app.post('/api/v1/private/verify', authenticatePartnerApiKey, async (req: any, res) => {
-    try {
-      const { userId, idPhoto, facePhoto, dob } = req.body;
-      if (!userId || !idPhoto || !facePhoto || !dob) {
-        return res.status(400).json({ error: 'Missing required fields (userId, idPhoto, facePhoto, dob)' });
-      }
-
-      const request = new VerificationRequest({
-        userId,
-        idPhoto,
-        facePhoto,
-        dob: new Date(dob)
-      });
-      await request.save();
-
-      await notifyAdmins('New Age Verification (API)', `A new verification request has been submitted via API for user ${userId} by ${req.apiKey.botName}.`);
-
-      res.json({ 
-        success: true, 
-        requestId: request._id,
-        message: 'Verification request queued for investigator review.'
-      });
-    } catch (e) {
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
-
-  app.post('/api/v1/private/ban', authenticatePartnerApiKey, async (req: any, res) => {
-    try {
-      const { userId, reason, vrchatUserId, evidence } = req.body;
-      if (!userId || !reason) {
-        return res.status(400).json({ error: 'userId and reason are required' });
-      }
-
-      const banReason = `[API: ${req.apiKey.botName}] ${reason}`;
-      
-      let user = await User.findOne({ id: userId });
-      if (!user) {
-        user = new User({ id: userId });
-      }
-      user.isBanned = true;
-      user.banReason = banReason;
-      user.bannedBy = `API:${req.apiKey.botName}`;
-      user.bannedAt = new Date();
-      user.banType = 'permanent';
-      user.trustIndex = 'BLACKLISTED';
-      if (vrchatUserId) user.vrchatUserId = vrchatUserId;
-      if (Array.isArray(evidence) && evidence.length > 0) {
-        (user as any).evidencePhotos = [...((user as any).evidencePhotos || []), ...evidence];
-      }
-      await user.save();
-
-      const banStats = await enforceGlobalBan(userId, banReason).catch(() => ({ bannedCount: 0 }));
-
-      let vrcCount = 0;
-      if (vrchatUserId) {
-        const result = await serviceClient.banVRChatUserWithDetails(vrchatUserId, banReason);
-        vrcCount = result.bannedGroups.length;
-      }
-
-      await new Log({
-        action: 'API_GLOBAL_BAN',
-        performedBy: `API:${req.apiKey.botName}`,
-        targetUser: userId,
-        details: { reason, vrchatUserId, discordGuilds: (banStats as any)?.bannedCount || 0, vrchatGroups: vrcCount }
-      }).save().catch(() => null);
-
-      res.json({
-        success: true,
-        banned: true,
-        userId,
-        enforcedDiscordGuilds: (banStats as any)?.bannedCount || 0,
-        enforcedVRChatGroups: vrcCount
-      });
-    } catch (e) {
-      res.status(500).json({ error: 'Failed to execute global ban via API' });
-    }
-  });
-
-  app.post('/api/v1/private/unban', authenticatePartnerApiKey, async (req: any, res) => {
-    try {
-      const { userId, reason } = req.body;
-      if (!userId) {
-        return res.status(400).json({ error: 'userId is required' });
-      }
-
-      const unbanReason = `[API: ${req.apiKey.botName}] ${reason || 'Unbanned via Partner Bot API'}`;
-      await recordUnbanAndUnbanUser(userId, `API:${req.apiKey.botName}`, unbanReason);
-
-      await new Log({
-        action: 'API_GLOBAL_UNBAN',
-        performedBy: `API:${req.apiKey.botName}`,
-        targetUser: userId,
-        details: { reason: unbanReason }
-      }).save().catch(() => null);
-
-      res.json({
-        success: true,
-        unbanned: true,
-        userId,
-        message: 'Global unban initiated across all Discord guilds and VRChat groups. Follow-up 20s verification scheduled.'
-      });
-    } catch (e) {
-      res.status(500).json({ error: 'Failed to execute global unban via API' });
-    }
-  });
-
-  app.post(['/api/v1/private/rep-adjust', '/api/v1/private/reputation'], authenticatePartnerApiKey, async (req: any, res) => {
-    try {
-      const { userId, delta, reason, raterId, rating } = req.body;
-      if (!userId) {
-        return res.status(400).json({ error: 'userId is required' });
-      }
-
-      let user = await User.findOne({ id: userId });
-      if (!user) {
-        user = new User({ id: userId, reputation: 0 });
-      }
-
-      const prevScore = user.reputation || 0;
-      let scoreChange = 0;
-
-      if (delta !== undefined && typeof delta === 'number') {
-        scoreChange = Math.max(-50, Math.min(50, delta));
-      } else if (rating !== undefined && (rating === 1 || rating === -1)) {
-        scoreChange = rating;
-        const effectiveRater = raterId || 'bot';
-        await ReputationRating.findOneAndUpdate(
-          { userId, raterId: `${effectiveRater}_api_${req.apiKey.botId || 'dev'}` },
-          { rating, updatedAt: new Date() },
-          { upsert: true }
-        );
-      } else {
-        return res.status(400).json({ error: 'Must provide delta (number) or rating (1 or -1)' });
-      }
-
-      user.reputation = prevScore + scoreChange;
-      user.trustIndex = calculateDynamicTrustIndex({
-        isDangerous: !!user.isDangerous,
-        isBanned: !!user.isBanned,
-        reputation: user.reputation,
-        isTrusted: !!user.isTrusted
-      });
-      user.updatedAt = new Date();
-      await user.save();
-
-      await new Log({
-        action: 'API_REPUTATION_ADJUST',
-        performedBy: `API:${req.apiKey.botName}`,
-        targetUser: userId,
-        details: { previousScore: prevScore, newScore: user.reputation, trustIndex: user.trustIndex, delta: scoreChange, reason }
-      }).save().catch(() => null);
-
-      res.json({
-        success: true,
-        userId,
-        previousScore: prevScore,
-        newScore: user.reputation,
-        trustIndex: user.trustIndex
-      });
-    } catch (e) {
-      res.status(500).json({ error: 'Failed to adjust reputation via API' });
-    }
-  });
-
-  app.post('/api/v1/private/report', authenticatePartnerApiKey, async (req: any, res) => {
-    try {
-      const { targetUserId, reporterUserId, reason, evidence } = req.body;
-      if (!targetUserId || !reason) {
-        return res.status(400).json({ error: 'targetUserId and reason are required' });
-      }
-
-      const report = new Report({
-        targetUserId,
-        reporterUserId: `${reporterUserId || 'External User'} (via API: ${req.apiKey.botName})`,
-        reporterEmail: 'api-internal@besafe.network',
-        targetDisplayName: targetUserId,
-        reason,
-        evidenceLinks: Array.isArray(evidence) ? evidence : [evidence].filter(Boolean)
-      });
-      await report.save();
-
-      await notifyAdmins('New Report (API)', `A new report has been submitted via API for user ${targetUserId} by ${req.apiKey.botName}.\nReason: ${reason}`);
-
-      res.json({ success: true, reportId: report._id, accessToken: (report as any).accessToken });
-    } catch (e) {
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
-
-  app.post('/api/v1/private/appeal', authenticatePartnerApiKey, async (req: any, res) => {
-    try {
-      const { userId, email, reason } = req.body;
-      if (!userId || !email || !reason) {
-        return res.status(400).json({ error: 'userId, email, and reason are required' });
-      }
-
-      const appeal = new Appeal({ userId, email, reason });
-      await safeSaveAppeal(appeal);
-
-      await notifyAdmins('New Ban Appeal (API)', `A new appeal has been submitted via API for user ${userId} by ${req.apiKey.botName}.\nReason: ${reason}`);
-
-      res.json({ success: true, appealId: appeal._id, accessToken: (appeal as any).accessToken });
-    } catch (e) {
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
 
   // --- Enterprise Age Verification API & Developer Webhooks ---
   const authenticateEnterpriseToken = async (req: any, res: any, next: any) => {
@@ -890,446 +564,6 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
   });
 
   // --- Custom Banlists API Endpoints ---
-  app.get('/api/v1/banlists/:listId', async (req: any, res) => {
-    try {
-      const { listId } = req.params;
-      let banlist = null;
-      if (mongoose.Types.ObjectId.isValid(listId)) {
-        banlist = await CustomBanlist.findById(listId);
-      }
-      if (!banlist) {
-        banlist = await CustomBanlist.findOne({
-          $or: [
-            { name: listId },
-            { name: new RegExp(`^${escapeRegex(listId.replace(/[-_]/g, ' '))}$`, 'i') }
-          ]
-        });
-      }
-      if (!banlist) {
-        return res.status(404).json({ error: 'Custom banlist not found' });
-      }
-
-      res.json({
-        listId: banlist._id.toString(),
-        name: banlist.name,
-        entryCount: banlist.entries.length,
-        entries: banlist.entries.map((e: any) => ({
-          id: e._id,
-          type: e.type,
-          targetId: e.targetId,
-          reason: e.reason,
-          addedAt: e.createdAt || banlist.createdAt
-        }))
-      });
-    } catch (e) {
-      res.status(500).json({ error: 'Failed to query custom banlist' });
-    }
-  });
-
-  app.post('/api/v1/banlists/:listId/entries', authenticateApiKeyOrToken, async (req: any, res) => {
-    try {
-      const { listId } = req.params;
-      const { type, targetId, reason } = req.body;
-
-      if (!type || !['discord', 'vrchat'].includes(type)) {
-        return res.status(400).json({ error: 'Invalid entry type. Must be "discord" or "vrchat".' });
-      }
-      if (!targetId || !targetId.trim()) {
-        return res.status(400).json({ error: 'targetId is required' });
-      }
-
-      let banlist = null;
-      if (mongoose.Types.ObjectId.isValid(listId)) {
-        banlist = await CustomBanlist.findById(listId);
-      }
-      if (!banlist) {
-        banlist = await CustomBanlist.findOne({
-          $or: [
-            { name: listId },
-            { name: new RegExp(`^${escapeRegex(listId.replace(/[-_]/g, ' '))}$`, 'i') }
-          ]
-        });
-      }
-      if (!banlist) {
-        return res.status(404).json({ error: 'Custom banlist not found' });
-      }
-      if (!(await tokenUserCanManageBanlist(req, banlist))) {
-        return res.status(403).json({ error: 'Permission denied' });
-      }
-
-      const normalizedTargetId = targetId.trim();
-
-      // Ensure trusted whitelist subjects cannot be added
-      if (type === 'discord') {
-        const dbUser = await User.findOne({ id: normalizedTargetId });
-        if (dbUser && dbUser.isTrusted) {
-          return res.status(400).json({ error: 'Cannot blacklist a Trusted Whitelist user.' });
-        }
-      } else if (type === 'vrchat') {
-        const dbUser = await User.findOne({
-          $or: [
-            { vrchatUserId: normalizedTargetId },
-            { 'vrchatAlts.vrchatUserId': normalizedTargetId }
-          ]
-        });
-        if (dbUser && dbUser.isTrusted) {
-          return res.status(400).json({ error: 'Cannot blacklist a Trusted Whitelist user.' });
-        }
-      }
-
-      const isDuplicate = banlist.entries.some(e => e.type === type && e.targetId.toLowerCase() === normalizedTargetId.toLowerCase());
-      if (isDuplicate) {
-        return res.status(400).json({ error: 'This subject is already blacklisted in this custom banlist.' });
-      }
-
-      const newEntry = {
-        type,
-        targetId: normalizedTargetId,
-        reason: reason?.trim() || 'Custom blacklisted via API',
-        createdAt: new Date()
-      };
-
-      banlist.entries.push(newEntry);
-      banlist.updatedAt = new Date();
-      await banlist.save();
-
-      // Enforce ban on linked guilds / VRChat for the new entry
-      await enforceCustomBanlistEntry(newEntry, banlist._id.toString(), banlist.name);
-
-      const created = banlist.entries[banlist.entries.length - 1];
-
-      res.json({
-        success: true,
-        entryId: created?._id || 'ent_' + cryptoNode.randomBytes(4).toString('hex'),
-        listId: banlist._id.toString(),
-        message: 'Target added to custom banlist.'
-      });
-    } catch (e) {
-      res.status(500).json({ error: 'Failed to add entry to custom banlist' });
-    }
-  });
-
-  app.delete('/api/v1/banlists/:listId/entries/:targetId', authenticateApiKeyOrToken, async (req: any, res) => {
-    try {
-      const { listId, targetId } = req.params;
-
-      let banlist = null;
-      if (mongoose.Types.ObjectId.isValid(listId)) {
-        banlist = await CustomBanlist.findById(listId);
-      }
-      if (!banlist) {
-        banlist = await CustomBanlist.findOne({
-          $or: [
-            { name: listId },
-            { name: new RegExp(`^${escapeRegex(listId.replace(/[-_]/g, ' '))}$`, 'i') }
-          ]
-        });
-      }
-      if (!banlist) {
-        return res.status(404).json({ error: 'Custom banlist not found' });
-      }
-      if (!(await tokenUserCanManageBanlist(req, banlist))) {
-        return res.status(403).json({ error: 'Permission denied' });
-      }
-
-      const initialLength = banlist.entries.length;
-      const removedEntries = banlist.entries.filter(e => e._id.toString() === targetId || e.targetId.toLowerCase() === targetId.toLowerCase());
-      banlist.entries = banlist.entries.filter(e => e._id.toString() !== targetId && e.targetId.toLowerCase() !== targetId.toLowerCase()) as any;
-      
-      if (banlist.entries.length === initialLength) {
-        return res.status(404).json({ error: 'Target entry not found in this banlist' });
-      }
-
-      banlist.updatedAt = new Date();
-      await banlist.save();
-
-      // Automatically unban the removed user from Discord and VRChat
-      for (const removed of removedEntries) {
-        await unbanCustomBanlistEntry(removed, banlist._id.toString(), banlist.name);
-      }
-
-      res.json({
-        success: true,
-        deleted: true,
-        targetId
-      });
-    } catch (e) {
-      res.status(500).json({ error: 'Failed to delete entry from custom banlist' });
-    }
-  });
-
-  app.get('/api/v1/banlists/:listId/export', async (req: any, res) => {
-    try {
-      const { listId } = req.params;
-      const format = (req.query.format as string || 'json').toLowerCase();
-
-      let banlist = null;
-      if (mongoose.Types.ObjectId.isValid(listId)) {
-        banlist = await CustomBanlist.findById(listId);
-      }
-      if (!banlist) {
-        banlist = await CustomBanlist.findOne({
-          $or: [
-            { name: listId },
-            { name: new RegExp(`^${escapeRegex(listId.replace(/[-_]/g, ' '))}$`, 'i') }
-          ]
-        });
-      }
-      if (!banlist) {
-        return res.status(404).json({ error: 'Custom banlist not found' });
-      }
-
-      const items = banlist.entries.map((e: any) => ({
-        type: e.type,
-        id: e.targetId,
-        reason: e.reason,
-        addedAt: e.createdAt
-      }));
-
-      if (format === 'csv') {
-        let csv = 'type,id,reason,addedAt\n';
-        items.forEach((item: any) => {
-          csv += `"${item.type}","${item.id}","${(item.reason || '').replace(/"/g, '""')}","${item.addedAt || ''}"\n`;
-        });
-        res.setHeader('Content-Type', 'text/csv');
-        res.setHeader('Content-Disposition', `attachment; filename="${banlist.name || 'banlist'}.csv"`);
-        return res.send(csv);
-      }
-
-      res.json(items);
-    } catch (e) {
-      res.status(500).json({ error: 'Failed to export custom banlist' });
-    }
-  });
-
-  // JWT callers may only manage guilds they own (admins: any). API key callers are approved partners.
-  const tokenUserCanManageGuild = async (req: any, guild: any): Promise<boolean> => {
-    if (!req.user) return true;
-    const adminUser = await Admin.findById(req.user.id).select('role discordId').lean();
-    if (!adminUser) return false;
-    if (adminUser.role === 'admin') return true;
-    return Boolean(guild && adminUser.discordId && guild.ownerId === adminUser.discordId);
-  };
-
-  const tokenUserCanManageBanlist = async (req: any, banlist: any): Promise<boolean> => {
-    if (!req.user) return true;
-    const adminUser = await Admin.findById(req.user.id).select('role').lean();
-    if (!adminUser) return false;
-    return adminUser.role === 'admin' || banlist.ownerId === String(req.user.id);
-  };
-
-  const toPublicGuildSettings = (settings: any) => {
-    const plain = typeof settings?.toObject === 'function' ? settings.toObject() : { ...(settings || {}) };
-    delete plain.customBotToken;
-    return plain;
-  };
-
-  // --- Guild Node Management API Endpoints ---
-  app.get('/api/v1/guilds/:guildId/settings', authenticateApiKeyOrToken, async (req: any, res) => {
-    try {
-      const { guildId } = req.params;
-      let guild = await Guild.findOne({ id: guildId });
-      if (!(await tokenUserCanManageGuild(req, guild))) {
-        return res.status(403).json({ error: 'Permission denied' });
-      }
-      if (!guild) {
-        return res.json({
-          guildId,
-          name: 'Unregistered Guild Node',
-          settings: {
-            autoBanEnabled: true,
-            autoUnbanDiscordEnabled: true,
-            vrchatBotEnabled: false,
-            vrchatGroupId: '',
-            autoUnbanVRChatEnabled: false,
-            staffChannelId: '',
-            logChannelId: ''
-          }
-        });
-      }
-
-      res.json({
-        guildId: guild.id,
-        name: guild.name || `Discord Guild ${guild.id}`,
-        settings: toPublicGuildSettings(guild.settings)
-      });
-    } catch (e) {
-      res.status(500).json({ error: 'Failed to fetch guild settings' });
-    }
-  });
-
-  app.all(['/api/v1/guilds/:guildId/settings'], authenticateApiKeyOrToken, async (req: any, res) => {
-    if (req.method !== 'PUT' && req.method !== 'POST') {
-      return res.status(405).json({ error: 'Method not allowed' });
-    }
-    try {
-      const { guildId } = req.params;
-      const body = req.body || {};
-      const { name, settings, ...directSettings } = body;
-      const newSettings: Record<string, any> = {
-        ...directSettings,
-        ...(typeof settings === 'object' && settings !== null ? settings : {})
-      };
-      for (const key of Object.keys(newSettings)) {
-        if (key.startsWith('customBot')) delete newSettings[key];
-      }
-
-      let guild = await Guild.findOne({ id: guildId });
-      if (!(await tokenUserCanManageGuild(req, guild))) {
-        return res.status(403).json({ error: 'Permission denied' });
-      }
-      if (!guild) {
-        guild = new Guild({
-          id: guildId,
-          name: name || `Guild ${guildId}`,
-          settings: {}
-        });
-      } else if (name) {
-        guild.name = name;
-      }
-
-      guild.settings = {
-        ...(guild.settings || {}),
-        ...newSettings
-      };
-      guild.updatedAt = new Date();
-      await guild.save();
-
-      res.json({
-        success: true,
-        guildId: guild.id,
-        name: guild.name || `Discord Guild ${guild.id}`,
-        message: 'Guild node configuration updated successfully.',
-        settings: toPublicGuildSettings(guild.settings)
-      });
-    } catch (e) {
-      res.status(500).json({ error: 'Failed to update guild settings' });
-    }
-  });
-
-  app.post('/api/v1/guilds/:guildId/sync-bans', authenticateApiKeyOrToken, async (req: any, res) => {
-    try {
-      const { guildId } = req.params;
-      let guild = await Guild.findOne({ id: guildId });
-      if (!(await tokenUserCanManageGuild(req, guild))) {
-        return res.status(403).json({ error: 'Permission denied' });
-      }
-      const bannedCount = await User.countDocuments({ isBanned: true });
-
-      res.json({
-        success: true,
-        guildId,
-        scannedMembers: (guild as any)?.memberCount || 100,
-        enforcedBans: 0,
-        totalGlobalThreatsChecked: bannedCount,
-        syncedAt: new Date()
-      });
-    } catch (e) {
-      res.status(500).json({ error: 'Failed to sync guild bans' });
-    }
-  });
-
-  app.post(['/api/v1/public/apply-key', '/api/v1/public/api-key/apply', '/api/public/api-key/apply'], async (req, res) => {
-    try {
-      const { 
-        projectName, 
-        ownerDiscordId, 
-        contactEmail, 
-        intendedUse,
-        botName, 
-        botId, 
-        serverCount, 
-        developerEmail, 
-        purpose 
-      } = req.body;
-
-      const finalBotName = (projectName || botName || '').trim();
-      const finalBotId = (ownerDiscordId || botId || 'Pending Verification').trim();
-      const finalEmail = (contactEmail || developerEmail || '').trim().toLowerCase();
-      const finalPurpose = (intendedUse || purpose || '').trim();
-
-      if (!finalBotName || !finalEmail || !finalPurpose) {
-        return res.status(400).json({ error: 'Missing required application fields (projectName, developerEmail, purpose)' });
-      }
-
-      const request = new ApiKeyRequest({
-        botName: finalBotName,
-        botId: finalBotId || 'Pending Verification',
-        serverCount: Number(serverCount) || 1,
-        developerEmail: finalEmail,
-        purpose: finalPurpose
-      });
-      await request.save();
-
-      await notifyAdmins('New API Key Application', `New API key request from ${finalBotName} (${finalEmail}): ${finalPurpose}`);
-
-      res.json({ 
-        success: true,
-        requestId: request._id,
-        status: request.status,
-        botName: request.botName,
-        developerEmail: request.developerEmail,
-        createdAt: request.createdAt,
-        message: 'Application submitted for administrative review.'
-      });
-    } catch (e) {
-      res.status(500).json({ error: 'Failed to submit application' });
-    }
-  });
-
-  app.get(['/api/v1/public/api-key/status', '/api/public/api-key/status'], async (req, res) => {
-    try {
-      const email = req.query.email ? String(req.query.email).trim().toLowerCase() : '';
-      const requestId = req.query.requestId ? String(req.query.requestId).trim() : '';
-
-      if (!email && !requestId) {
-        return res.status(400).json({ error: 'Provide email or requestId query parameter to check status.' });
-      }
-
-      let requests: any[] = [];
-      if (requestId && mongoose.Types.ObjectId.isValid(requestId)) {
-        const single = await ApiKeyRequest.findById(requestId).lean();
-        if (single) requests = [single];
-      }
-      if (requests.length === 0 && email) {
-        requests = await ApiKeyRequest.find({ developerEmail: new RegExp(`^${escapeRegex(email)}$`, 'i') })
-          .sort({ createdAt: -1 })
-          .limit(10)
-          .lean();
-      }
-
-      // Check if an active ApiKey has been issued for this email
-      const issuedKeys = email
-        ? await ApiKey.find({ ownerEmail: new RegExp(`^${escapeRegex(email)}$`, 'i') })
-            .select('botName botId isRevoked createdAt lastUsedAt')
-            .sort({ createdAt: -1 })
-            .lean()
-        : [];
-
-      res.json({
-        success: true,
-        applications: requests.map((r: any) => ({
-          requestId: r._id,
-          botName: r.botName,
-          botId: r.botId,
-          serverCount: r.serverCount,
-          developerEmail: r.developerEmail,
-          status: r.status,
-          createdAt: r.createdAt
-        })),
-        issuedKeysCount: issuedKeys.filter((k: any) => !k.isRevoked).length,
-        issuedKeys: issuedKeys.map((k: any) => ({
-          botName: k.botName,
-          botId: k.botId,
-          isRevoked: !!k.isRevoked,
-          createdAt: k.createdAt,
-          lastUsedAt: k.lastUsedAt
-        }))
-      });
-    } catch (e) {
-      res.status(500).json({ error: 'Failed to check API key application status' });
-    }
-  });
 
   app.get('/api/admin/api-key-requests', authenticateToken, isAdmin, async (req, res) => {
     try {
@@ -1352,7 +586,8 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
           keyPrefix: key.slice(0, 12),
           botName: request.botName,
           botId: request.botId,
-          ownerEmail: request.developerEmail
+          ownerEmail: request.developerEmail,
+          scope: (request as any).requestedScope === 'read' ? 'read' : 'write'
         }).save();
 
         await new Log({
@@ -1362,12 +597,19 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
           details: `Approved API key for ${request.botName} (${request.developerEmail})`
         }).save();
         
-        const emailData = EmailTemplates.getApiKeyApprovedEmail(
-          request.botName, 
-          key, 
-          process.env.APP_URL || 'http://localhost:3000'
-        );
-        await sendMail(request.developerEmail, emailData.subject, emailData.text, emailData.html);
+        // The key and status are already persisted — a mail transport failure
+        // must not fail the action or the admin sees a spurious error for an
+        // approval that actually went through.
+        try {
+          const emailData = EmailTemplates.getApiKeyApprovedEmail(
+            request.botName,
+            key,
+            process.env.APP_URL || 'http://localhost:3000'
+          );
+          await sendMail(request.developerEmail, emailData.subject, emailData.text, emailData.html);
+        } catch (mailErr) {
+          console.error('Failed to send API key approval email:', mailErr);
+        }
       }
 
       res.json({ success: true });
@@ -1924,8 +1166,8 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
       await banlist.save();
 
-      // Enforce ban on linked guilds / VRChat for the new entry
-      await enforceCustomBanlistEntry(newEntry, banlist._id.toString(), banlist.name);
+      // Enforce ban on linked guilds / VRChat in the background
+      await enqueueEnforcement('custom-ban', { entry: newEntry, listId: banlist._id.toString(), listName: banlist.name }, newEntry.targetId);
 
       res.json(banlist);
     } catch (e) {
@@ -1953,9 +1195,9 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
       await banlist.save();
 
-      // Automatically unban the user removed from custom banlist
+      // Automatically unban the user removed from custom banlist in the background
       if (entryToDelete) {
-        await unbanCustomBanlistEntry(entryToDelete, banlist._id.toString(), banlist.name);
+        await enqueueEnforcement('custom-unban', { entry: { type: entryToDelete.type, targetId: entryToDelete.targetId }, listId: banlist._id.toString(), listName: banlist.name }, entryToDelete.targetId);
       }
 
       res.json(banlist);
@@ -1978,10 +1220,10 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
-      // Automatically unban all subjects contained in this deleted custom banlist
+      // Automatically unban all subjects contained in this deleted custom banlist in the background
       if (Array.isArray(banlist.entries)) {
         for (const entry of banlist.entries) {
-          await unbanCustomBanlistEntry(entry, banlist._id.toString(), banlist.name);
+          await enqueueEnforcement('custom-unban', { entry: { type: entry.type, targetId: entry.targetId }, listId: banlist._id.toString(), listName: banlist.name }, entry.targetId);
         }
       }
 

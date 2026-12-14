@@ -469,7 +469,8 @@ export const verificationRequestSchema = new mongoose.Schema({
 export const enterpriseEndpointSchema = new mongoose.Schema({
   name: { type: String, required: true },
   // Plaintext keys are never stored for new endpoints — see apiKeySchema.
-  apiKey: { type: String, unique: true, sparse: true },
+  // No index/uniqueness here either — see apiKeySchema comment above.
+  apiKey: { type: String },
   keyHash: { type: String, unique: true, sparse: true, index: true },
   keyPrefix: String,
   webhookUrl: { type: String, required: true },
@@ -509,6 +510,7 @@ export const apiKeyRequestSchema = new mongoose.Schema({
   serverCount: { type: Number, required: true },
   developerEmail: { type: String, required: true },
   purpose: { type: String, required: true },
+  requestedScope: { type: String, enum: ['read', 'write'], default: 'write' },
   status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
   createdAt: { type: Date, default: Date.now }
 });
@@ -516,14 +518,22 @@ export const apiKeyRequestSchema = new mongoose.Schema({
 export const apiKeySchema = new mongoose.Schema({
   // Plaintext keys are never stored for new entries — only a SHA-256 hash and
   // a display prefix. `key` remains as a legacy field for pre-hashing entries
-  // and is migrated away on first use. Sparse unique indexes allow multiple
-  // documents to lack these fields.
-  key: { type: String, unique: true, sparse: true },
+  // and is migrated away on first use. It must carry NO index or uniqueness
+  // constraint: databases created before hashing was introduced already have a
+  // non-sparse unique index on this field, which rejects every hash-only insert
+  // with a duplicate-key error on null — and mongoose never drops existing
+  // indexes automatically. The legacy index is dropped at startup instead.
+  key: { type: String },
   keyHash: { type: String, unique: true, sparse: true, index: true },
   keyPrefix: String,
   botName: { type: String, required: true },
   botId: { type: String, required: true },
   ownerEmail: String,
+  // 'read' keys may only call read-only endpoints; 'write' keys may also file
+  // reports, appeals, and reputation adjustments; 'admin' keys have full
+  // enforcement access (bans, unbans, verifications, guild/banlist management).
+  // Legacy keys created before scopes existed have no value and are treated as 'write'.
+  scope: { type: String, enum: ['read', 'write', 'admin'], default: 'write' },
   isRevoked: { type: Boolean, default: false },
   revocationReason: String,
   revokedAt: Date,
@@ -602,6 +612,25 @@ export const shardGuildCountSchema = new mongoose.Schema({
   updatedAt: { type: Date, default: Date.now }
 });
 
+// --- Ban/Enforcement Job Queue (persistent, multi-replica safe) ---
+export const enforcementJobSchema = new mongoose.Schema({
+  type: { type: String, enum: ['discord-ban', 'discord-unban', 'vrchat-ban', 'vrchat-unban', 'custom-ban', 'custom-unban'], required: true },
+  payload: { type: mongoose.Schema.Types.Mixed, default: {} },
+  dedupeKey: { type: String, required: true, index: true },
+  status: { type: String, enum: ['pending', 'processing', 'done', 'failed'], default: 'pending', index: true },
+  attempts: { type: Number, default: 0 },
+  maxAttempts: { type: Number, default: 5 },
+  lastError: { type: String, default: '' },
+  runAfter: { type: Date, default: Date.now },
+  claimedBy: { type: String, default: '' },
+  claimedAt: { type: Date },
+  createdAt: { type: Date, default: Date.now },
+  finishedAt: { type: Date }
+});
+enforcementJobSchema.index({ status: 1, runAfter: 1, createdAt: 1 });
+// TTL: finishedAt only exists on done/failed jobs, so active jobs never expire
+enforcementJobSchema.index({ finishedAt: 1 }, { expireAfterSeconds: 7 * 24 * 60 * 60 });
+
 // Indexes
 userSchema.index({ isDangerous: 1 });
 userSchema.index({ isAgeVerified: 1 });
@@ -650,6 +679,7 @@ export const TrustedCompany = mongoose.model('TrustedCompany', trustedCompanySch
 export const ShardGuildCount = mongoose.model('ShardGuildCount', shardGuildCountSchema);
 export const VRChatGroupMemberSnapshot = mongoose.model('VRChatGroupMemberSnapshot', vrChatGroupMemberSnapshotSchema);
 export const VRChatLinkRequest = mongoose.model('VRChatLinkRequest', vrChatLinkRequestSchema);
+export const EnforcementJob = mongoose.model('EnforcementJob', enforcementJobSchema);
 
 // Safe Save Helpers
 export async function safeSaveReport(report: any) {

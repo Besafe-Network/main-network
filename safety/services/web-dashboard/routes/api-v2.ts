@@ -1,0 +1,1004 @@
+import express from 'express';
+import mongoose from 'mongoose';
+import {
+  User,
+  BanCase,
+  Report,
+  Appeal,
+  ReputationRating,
+  CustomBanlist,
+  Guild,
+  VerificationRequest,
+  ApiKey,
+  ApiKeyRequest,
+  Log,
+  escapeRegex,
+  safeSaveAppeal
+} from '../../shared/models';
+import { findUserByQuery } from '../user-lookup';
+import { serviceClient } from '../service-client';
+import { hashSecret } from '../../shared/crypto-utils';
+import { enqueueEnforcement } from '../enforcement-queue';
+import { submissionLimiter } from '../../shared/rate-limit';
+import { notifyAdmins } from '../../shared/email';
+
+// ---------------------------------------------------------------------------
+// BeSafe Network Developer API v2
+//
+// Clean rewrite of the partner API. Two API key scopes:
+//   - 'read'  : read-only access to safety intelligence endpoints
+//   - 'write' : read access + enforcement mutations (ban, unban, report, ...)
+// Legacy keys created before scopes existed are treated as 'write'.
+// ---------------------------------------------------------------------------
+
+const WRITE_SCOPE_ERROR = 'This endpoint requires a read/write or admin API key. Your key is read-only — apply for a read/write key or contact staff to upgrade.';
+const ADMIN_SCOPE_ERROR = 'This endpoint requires an admin API key. Admin keys are issued directly by BeSafe staff — contact staff if your integration needs enforcement access.';
+
+// Settings keys integrators may write on their guild nodes — mirrors the
+// dashboard allowlist so mass-assignment of arbitrary keys is impossible.
+const ALLOWED_GUILD_SETTINGS = new Set([
+  'autoBanThreshold', 'warningThreshold', 'tempBanDuration', 'logChannelId',
+  'autoBanEnabled', 'staffRoleId', 'staffChannelId', 'verificationEnabled',
+  'verificationRoleId', 'ageRoleEnabled', 'ageRoleId', 'autoAssignAgeRole',
+  'disableAgeVerifyCommand', 'vrchatBotEnabled', 'vrchatGroupId', 'vrchatAutoBanEnabled',
+  'vrchatMutualsCheckEnabled', 'vrchatMutualsCheckChannelId', 'autoUnbanDiscordEnabled',
+  'autoUnbanVRChatEnabled', 'customBanlistId', 'banlistSelectionMode',
+  'publicListing'
+]);
+
+export function registerApiV2Routes(app: express.Express, context: any) {
+  const {
+    calculateDynamicTrustIndex,
+    recordUnbanAndUnbanUser,
+    liftBanCase,
+    extractVRChatGroupId
+  } = context;
+
+  // --- Auth ---------------------------------------------------------------
+
+  const extractKey = (req: any): string | null => {
+    const headerKey = req.headers['x-api-key'];
+    if (typeof headerKey === 'string' && headerKey.trim()) return headerKey.trim();
+    const authHeader = req.headers['authorization'];
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.substring(7).trim();
+      if (token.startsWith('bs_')) return token;
+    }
+    return null;
+  };
+
+  const findKeyBySecret = async (candidate: string) => {
+    let doc = await ApiKey.findOne({ keyHash: hashSecret(candidate) });
+    if (!doc) {
+      // Lazy migration path for legacy plaintext keys not yet converted
+      doc = await ApiKey.findOne({ key: candidate });
+      if (doc) {
+        doc.keyHash = hashSecret(candidate);
+        doc.keyPrefix = candidate.slice(0, 12);
+        doc.key = undefined;
+        await doc.save().catch(() => null);
+      }
+    }
+    return doc;
+  };
+
+  const authenticateApiKey = async (req: any, res: any, next: any) => {
+    try {
+      const candidate = extractKey(req);
+      if (!candidate) {
+        return res.status(401).json({ error: 'API key required. Pass it via the x-api-key header or Authorization: Bearer header.' });
+      }
+      const keyDoc = await findKeyBySecret(candidate);
+      if (!keyDoc) {
+        return res.status(403).json({ error: 'Invalid API key.' });
+      }
+      if (keyDoc.isRevoked) {
+        return res.status(403).json({ error: `API key revoked. Reason: ${keyDoc.revocationReason || 'No reason provided'}` });
+      }
+      keyDoc.lastUsedAt = new Date();
+      keyDoc.save().catch(() => null);
+      req.apiKey = keyDoc;
+      // Keys created before scopes existed have no scope value — treat as write.
+      req.apiKeyScope = keyDoc.scope === 'read' || keyDoc.scope === 'admin' ? keyDoc.scope : 'write';
+      next();
+    } catch (e) {
+      res.status(500).json({ error: 'Authentication failure' });
+    }
+  };
+
+  // Community-write tier: reports, appeals, reputation. Admin keys also pass.
+  const requireWriteScope = (req: any, res: any, next: any) => {
+    if (req.apiKeyScope !== 'write' && req.apiKeyScope !== 'admin') {
+      return res.status(403).json({ error: WRITE_SCOPE_ERROR, scope: req.apiKeyScope || 'read' });
+    }
+    next();
+  };
+
+  // Enforcement tier: bans, unbans, verifications, guild/banlist management.
+  const requireAdminScope = (req: any, res: any, next: any) => {
+    if (req.apiKeyScope !== 'admin') {
+      return res.status(403).json({ error: ADMIN_SCOPE_ERROR, scope: req.apiKeyScope || 'read', requiredScope: 'admin' });
+    }
+    next();
+  };
+
+  // Key application endpoints stay open so new developers can apply.
+  app.use('/api/v2', (req: any, res: any, next: any) => {
+    const subPath = (req.path || '').toLowerCase().replace(/\/+$/, '') || '/';
+    if (subPath === '/keys/apply' || subPath === '/keys/status') return next();
+    return authenticateApiKey(req, res, next);
+  });
+
+  // --- Helpers --------------------------------------------------------------
+
+  const trustOf = (user: any, banCase: any) => {
+    const isEffectivelyBanned = !!user?.isBanned || !!(banCase && banCase.status === 'active');
+    const isEffectivelyDangerous = !!user?.isDangerous || !!banCase?.isDangerous;
+    const repScore = user?.reputation || 0;
+    const trustIndex = calculateDynamicTrustIndex({
+      isDangerous: isEffectivelyDangerous,
+      isBanned: isEffectivelyBanned,
+      reputation: repScore,
+      isTrusted: !!user?.isTrusted
+    });
+    const threatLevel = isEffectivelyDangerous || (isEffectivelyBanned && (user?.banType === 'permanent' || banCase?.severity === 'permanent'))
+      ? 'CRITICAL'
+      : isEffectivelyBanned || repScore <= -10
+        ? 'HIGH'
+        : (user?.isSuspicious || repScore <= -5 || (user?.warnings && user.warnings.length > 0))
+          ? 'MEDIUM'
+          : 'LOW';
+    return { trustIndex, threatLevel, isEffectivelyBanned, isEffectivelyDangerous, repScore };
+  };
+
+  const collectVRChatAccounts = (user: any, banCase: any) => {
+    const accounts: any[] = [];
+    const push = (vrchatUserId: string, vrchatUsername: string, isPrimary: boolean) => {
+      if (!vrchatUserId && !vrchatUsername) return;
+      if (accounts.some(a => (vrchatUserId && a.vrchatUserId === vrchatUserId) || (vrchatUsername && a.vrchatUsername === vrchatUsername))) return;
+      accounts.push({ vrchatUserId: vrchatUserId || '', vrchatUsername: vrchatUsername || '', isPrimary });
+    };
+    if (user) {
+      push(user.vrchatUserId, user.vrchatUsername, true);
+      for (const alt of (user.vrchatAlts || [])) push(alt.vrchatUserId, alt.vrchatUsername, false);
+    }
+    if (banCase) {
+      for (const vc of (banCase.vrchatAccounts || [])) push(vc.vrchatUserId, vc.vrchatUsername, accounts.length === 0);
+    }
+    return accounts;
+  };
+
+  const resolveBanlist = async (listId: string) => {
+    let banlist = null;
+    if (mongoose.Types.ObjectId.isValid(listId)) {
+      banlist = await CustomBanlist.findById(listId);
+    }
+    if (!banlist) {
+      banlist = await CustomBanlist.findOne({
+        $or: [
+          { name: listId },
+          { name: new RegExp(`^${escapeRegex(listId.replace(/[-_]/g, ' '))}$`, 'i') }
+        ]
+      });
+    }
+    return banlist;
+  };
+
+  const publicGuildSettings = (settings: any) => {
+    const plain = typeof settings?.toObject === 'function' ? settings.toObject() : { ...(settings || {}) };
+    delete plain.customBotToken;
+    return plain;
+  };
+
+  // =========================================================================
+  // READ ENDPOINTS (read + write keys)
+  // =========================================================================
+
+  // Canonical user safety profile — merges the old user/check/reputation reads.
+  app.get('/api/v2/users/:userId', async (req, res) => {
+    try {
+      const rawInput = req.params.userId || '';
+      const { user, banCase, cleaned } = await findUserByQuery(rawInput);
+
+      if (!user) {
+        if (cleaned.startsWith('usr_')) {
+          const vName = await serviceClient.fetchVRChatDisplayName(cleaned).catch(() => null);
+          return res.json({
+            found: false,
+            id: null,
+            trustIndex: 'ALL CLEAR',
+            threatLevel: 'LOW',
+            vrchatAccounts: [{ vrchatUserId: cleaned, vrchatUsername: vName || cleaned, isPrimary: true }],
+            message: 'No safety incidents or records found for this identifier.'
+          });
+        }
+        return res.json({
+          found: false,
+          id: null,
+          trustIndex: 'ALL CLEAR',
+          threatLevel: 'LOW',
+          message: 'No safety incidents or records found for this identifier.'
+        });
+      }
+
+      const { trustIndex, threatLevel, isEffectivelyBanned, isEffectivelyDangerous, repScore } = trustOf(user, banCase);
+      const ratings = await ReputationRating.find({ userId: user.id }).lean().catch(() => []);
+      const primaryDisc = banCase?.discordAccounts?.[0];
+      const age = user.dob ? (new Date().getFullYear() - new Date(user.dob).getFullYear()) : null;
+
+      res.json({
+        found: true,
+        id: user.id,
+        username: primaryDisc?.username || (user as any).username || (user as any).tag || user.id,
+        displayName: banCase?.title || primaryDisc?.displayName || (user as any).displayName || (user as any).username || user.id,
+        avatarUrl: primaryDisc?.avatarUrl || (user as any).avatarUrl || null,
+        trustIndex,
+        threatLevel,
+        reputation: {
+          score: repScore,
+          vouchCount: ratings.filter((r: any) => r.rating > 0).length,
+          negativeCount: ratings.filter((r: any) => r.rating < 0).length,
+          warningsCount: user.warnings ? user.warnings.length : 0,
+          isTrusted: !!user.isTrusted
+        },
+        ban: {
+          isBanned: isEffectivelyBanned,
+          reason: user.banReason || banCase?.reason || null,
+          severity: user.banType || banCase?.severity || null,
+          bannedBy: (user as any).bannedBy || banCase?.bannedBy || null,
+          bannedAt: (user as any).bannedAt || banCase?.createdAt || null,
+          case: banCase ? {
+            caseNumber: banCase.caseNumber,
+            title: banCase.title,
+            severity: banCase.severity,
+            status: banCase.status,
+            evidenceCount: (banCase.evidenceLinks || []).filter(Boolean).length
+          } : null
+        },
+        flags: {
+          isDangerous: isEffectivelyDangerous,
+          isThreat: isEffectivelyBanned || isEffectivelyDangerous,
+          isSuspicious: !isEffectivelyBanned && repScore <= -5,
+          isTrusted: !!user.isTrusted,
+          isVerified: !!user.isAgeVerified,
+          isAdult: age !== null ? age >= 18 : false
+        },
+        unbanHistory: user.unbanHistory || [],
+        vrchatAccounts: collectVRChatAccounts(user, banCase),
+        watchlistUrl: isEffectivelyDangerous ? `/watchlist/${banCase?.caseNumber || user.id}` : null
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  // Lightweight threat check — no avatar resolution or worker round-trips.
+  app.get('/api/v2/users/:userId/check', async (req, res) => {
+    try {
+      const { user, banCase, cleaned } = await findUserByQuery(req.params.userId || '');
+      if (!user) {
+        return res.json({
+          found: false,
+          isBanned: false,
+          isThreat: false,
+          isDangerous: false,
+          isTrusted: false,
+          isVerified: false,
+          trustIndex: 'ALL CLEAR',
+          threatLevel: 'LOW',
+          reputationScore: 0
+        });
+      }
+      const { trustIndex, threatLevel, isEffectivelyBanned, isEffectivelyDangerous, repScore } = trustOf(user, banCase);
+      res.json({
+        found: true,
+        id: user.id,
+        isBanned: isEffectivelyBanned,
+        isThreat: isEffectivelyBanned || isEffectivelyDangerous,
+        isDangerous: isEffectivelyDangerous,
+        isTrusted: !!user.isTrusted,
+        isVerified: !!user.isAgeVerified,
+        trustIndex,
+        threatLevel,
+        reputationScore: repScore,
+        banReason: user.banReason || banCase?.reason || null,
+        caseNumber: banCase?.caseNumber || null
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  // Cross-platform search by ID or username fragment.
+  app.get('/api/v2/lookup', async (req, res) => {
+    try {
+      const q = String(req.query.q || '').trim();
+      if (!q) return res.status(400).json({ error: 'Provide a search query via the q parameter' });
+
+      const regex = new RegExp(escapeRegex(q), 'i');
+      const users = await User.find({
+        $or: [
+          { id: q },
+          { tag: regex },
+          { vrchatUserId: q },
+          { vrchatUsername: regex },
+          { 'vrchatAlts.vrchatUserId': q },
+          { 'vrchatAlts.vrchatUsername': regex }
+        ]
+      }).limit(20);
+
+      const results = users.map((u: any) => ({
+        platform: u.vrchatUserId === q || u.vrchatUsername?.toLowerCase() === q.toLowerCase() ? 'vrchat' : 'discord',
+        discordId: u.id,
+        tag: u.tag || null,
+        vrchatUserId: u.vrchatUserId || null,
+        vrchatUsername: u.vrchatUsername || null,
+        isBanned: !!u.isBanned,
+        isDangerous: !!u.isDangerous,
+        reputation: u.reputation || 0,
+        isVerified: !!u.isAgeVerified
+      }));
+
+      if (results.length === 0 && q.startsWith('usr_')) {
+        const vName = await serviceClient.fetchVRChatDisplayName(q).catch(() => null);
+        if (vName) {
+          results.push({
+            platform: 'vrchat',
+            discordId: null as any,
+            tag: null,
+            vrchatUserId: q,
+            vrchatUsername: vName,
+            isBanned: false,
+            isDangerous: false,
+            reputation: 0,
+            isVerified: false
+          });
+        }
+      }
+
+      res.json({ count: results.length, results });
+    } catch (e) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  // Dangerous people / watchlist feed.
+  app.get('/api/v2/watchlist', async (req, res) => {
+    try {
+      const limit = Math.min(parseInt(req.query.limit as string) || 50, 1000);
+      const severity = req.query.severity as string;
+
+      const dangerousCases = await BanCase.find({ isDangerous: true }).sort({ updatedAt: -1 }).lean();
+      const formattedCases = dangerousCases.map((c: any) => {
+        const primaryDisc = c.discordAccounts?.[0];
+        const primaryVRC = c.vrchatAccounts?.[0];
+        return {
+          caseNumber: c.caseNumber,
+          id: primaryDisc?.discordId || primaryVRC?.vrchatUserId || c.caseNumber,
+          displayName: c.title || primaryDisc?.displayName || primaryDisc?.username || primaryVRC?.vrchatUsername || `Case #${c.caseNumber}`,
+          avatarUrl: primaryDisc?.avatarUrl || null,
+          reason: c.dangerousNotes || c.reason,
+          severity: c.severity === 'critical' ? 'CRITICAL' : 'HIGH',
+          trustIndex: 'BLACKLISTED',
+          isBanned: c.status === 'active',
+          status: c.status,
+          evidenceCount: (c.evidenceLinks || []).filter(Boolean).length,
+          discordAccounts: (c.discordAccounts || []).map((d: any) => ({ discordId: d.discordId, username: d.username })),
+          vrchatAccounts: (c.vrchatAccounts || []).map((v: any) => ({ vrchatUserId: v.vrchatUserId, vrchatUsername: v.vrchatUsername })),
+          addedAt: c.createdAt,
+          updatedAt: c.updatedAt
+        };
+      });
+
+      let query: any = { $or: [{ isDangerous: true }, { isSuspicious: true }] };
+      if (severity === 'CRITICAL') query = { isDangerous: true, isBanned: true };
+      else if (severity === 'HIGH') query = { isDangerous: true };
+      else if (severity === 'MEDIUM') query = { isSuspicious: true };
+
+      const dangerousUsers = await User.find(query).limit(limit).sort({ updatedAt: -1 }).lean();
+      const formattedUsers = dangerousUsers
+        .filter((u: any) => !formattedCases.some(c =>
+          c.discordAccounts?.some((d: any) => d.discordId === u.id) ||
+          c.vrchatAccounts?.some((v: any) => v.vrchatUserId === u.vrchatUserId)))
+        .map((u: any) => ({
+          caseNumber: null,
+          id: u.id,
+          displayName: u.displayName || u.username || u.tag || u.id,
+          avatarUrl: u.avatarUrl || null,
+          reason: u.dangerousNotes || u.banReason || null,
+          severity: u.isBanned ? 'CRITICAL' : u.isDangerous ? 'HIGH' : 'MEDIUM',
+          trustIndex: calculateDynamicTrustIndex({
+            isDangerous: !!u.isDangerous,
+            isBanned: !!u.isBanned,
+            reputation: u.reputation || 0,
+            isTrusted: !!u.isTrusted
+          }),
+          isBanned: !!u.isBanned,
+          status: u.isBanned ? 'active' : 'watchlist',
+          evidenceCount: (u.evidencePhotos || []).length,
+          discordAccounts: [{ discordId: u.id, username: u.username || u.tag }],
+          vrchatAccounts: collectVRChatAccounts(u, null),
+          addedAt: u.createdAt,
+          updatedAt: u.updatedAt
+        }));
+
+      res.json({
+        count: formattedCases.length + formattedUsers.length,
+        results: [...formattedCases, ...formattedUsers].slice(0, limit)
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  // Custom banlist detail.
+  app.get('/api/v2/banlists/:listId', async (req, res) => {
+    try {
+      const banlist = await resolveBanlist(req.params.listId);
+      if (!banlist) return res.status(404).json({ error: 'Custom banlist not found' });
+      res.json({
+        listId: banlist._id.toString(),
+        name: banlist.name,
+        entryCount: banlist.entries.length,
+        entries: banlist.entries.map((e: any) => ({
+          id: e._id,
+          type: e.type,
+          targetId: e.targetId,
+          reason: e.reason,
+          addedAt: e.createdAt || banlist.createdAt
+        }))
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to query custom banlist' });
+    }
+  });
+
+  // Custom banlist export (json or csv).
+  app.get('/api/v2/banlists/:listId/export', async (req, res) => {
+    try {
+      const banlist = await resolveBanlist(req.params.listId);
+      if (!banlist) return res.status(404).json({ error: 'Custom banlist not found' });
+
+      const items = banlist.entries.map((e: any) => ({
+        type: e.type,
+        id: e.targetId,
+        reason: e.reason,
+        addedAt: e.createdAt
+      }));
+
+      if ((req.query.format as string || '').toLowerCase() === 'csv') {
+        let csv = 'type,id,reason,addedAt\n';
+        items.forEach((item: any) => {
+          csv += `"${item.type}","${item.id}","${(item.reason || '').replace(/"/g, '""')}","${item.addedAt || ''}"\n`;
+        });
+        res.setHeader('Content-Type', 'text/csv');
+        res.setHeader('Content-Disposition', `attachment; filename="${banlist.name || 'banlist'}.csv"`);
+        return res.send(csv);
+      }
+
+      res.json(items);
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to export custom banlist' });
+    }
+  });
+
+  // Guild node settings.
+  app.get('/api/v2/guilds/:guildId/settings', async (req, res) => {
+    try {
+      const guild = await Guild.findOne({ id: req.params.guildId });
+      if (!guild) {
+        return res.json({
+          guildId: req.params.guildId,
+          name: 'Unregistered Guild Node',
+          settings: {
+            autoBanEnabled: true,
+            autoUnbanDiscordEnabled: true,
+            vrchatBotEnabled: false,
+            vrchatGroupId: '',
+            autoUnbanVRChatEnabled: false,
+            staffChannelId: '',
+            logChannelId: ''
+          }
+        });
+      }
+      res.json({
+        guildId: guild.id,
+        name: guild.name || `Discord Guild ${guild.id}`,
+        settings: publicGuildSettings(guild.settings)
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to fetch guild settings' });
+    }
+  });
+
+  // =========================================================================
+  // WRITE ENDPOINTS (write keys only)
+  // =========================================================================
+
+  // Issue a global ban. Enforcement is queued and processed in the background.
+  app.post('/api/v2/bans', requireAdminScope, async (req: any, res) => {
+    try {
+      const { userId, reason, vrchatUserId, evidence } = req.body;
+      if (!userId || !reason) {
+        return res.status(400).json({ error: 'userId and reason are required' });
+      }
+
+      const banReason = `[API: ${req.apiKey.botName}] ${reason}`;
+
+      let user = await User.findOne({ id: userId });
+      if (!user) user = new User({ id: userId });
+      user.isBanned = true;
+      user.banReason = banReason;
+      (user as any).bannedBy = `API:${req.apiKey.botName}`;
+      (user as any).bannedAt = new Date();
+      user.banType = 'permanent';
+      user.trustIndex = 'BLACKLISTED';
+      if (vrchatUserId) user.vrchatUserId = vrchatUserId;
+      if (Array.isArray(evidence) && evidence.length > 0) {
+        (user as any).evidencePhotos = [...((user as any).evidencePhotos || []), ...evidence];
+      }
+      user.updatedAt = new Date();
+      await user.save();
+
+      await enqueueEnforcement('discord-ban', { userId, reason: banReason }, userId);
+      if (vrchatUserId) {
+        await enqueueEnforcement('vrchat-ban', { vrchatUserId, reason: banReason }, vrchatUserId);
+      }
+
+      await new Log({
+        action: 'API_GLOBAL_BAN',
+        adminId: `API:${req.apiKey.botName}`,
+        targetId: userId,
+        details: `Global ban issued via API v2 by ${req.apiKey.botName}. Reason: ${reason}`
+      }).save().catch(() => null);
+
+      res.status(202).json({
+        success: true,
+        banned: true,
+        userId,
+        enforcementQueued: true,
+        message: 'Global ban recorded. Cross-platform enforcement is processing in the background.'
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to execute global ban' });
+    }
+  });
+
+  // Lift a global ban. Case-aware: lifts the whole ban case when one exists.
+  app.delete('/api/v2/bans/:userId', requireAdminScope, async (req: any, res) => {
+    try {
+      const userId = req.params.userId;
+      const reason = req.body?.reason;
+      const unbanReason = `[API: ${req.apiKey.botName}] ${reason || 'Unbanned via Partner API'}`;
+
+      const activeCase = await BanCase.findOne({
+        $or: [
+          { 'discordAccounts.discordId': userId },
+          { 'vrchatAccounts.vrchatUserId': userId }
+        ],
+        status: 'active'
+      });
+
+      if (activeCase) {
+        await liftBanCase(activeCase._id.toString(), `API:${req.apiKey.botName}`, unbanReason);
+      } else if (userId.startsWith('usr_')) {
+        const linkedUser = await User.findOne({
+          $or: [{ vrchatUserId: userId }, { 'vrchatAlts.vrchatUserId': userId }]
+        });
+        if (linkedUser) {
+          await recordUnbanAndUnbanUser(linkedUser.id, `API:${req.apiKey.botName}`, unbanReason);
+        } else {
+          await enqueueEnforcement('vrchat-unban', { vrchatUserId: userId }, userId);
+        }
+      } else {
+        await recordUnbanAndUnbanUser(userId, `API:${req.apiKey.botName}`, unbanReason);
+      }
+
+      await new Log({
+        action: 'API_GLOBAL_UNBAN',
+        adminId: `API:${req.apiKey.botName}`,
+        targetId: userId,
+        details: `Global unban issued via API v2 by ${req.apiKey.botName}. Reason: ${unbanReason}`
+      }).save().catch(() => null);
+
+      res.status(202).json({
+        success: true,
+        unbanned: true,
+        userId,
+        enforcementQueued: true,
+        message: 'Global unban recorded. Cross-platform enforcement is processing in the background.'
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to execute global unban' });
+    }
+  });
+
+  // Submit a safety report.
+  app.post('/api/v2/reports', requireWriteScope, submissionLimiter, async (req: any, res) => {
+    try {
+      const { targetUserId, reporterUserId, reason, evidence } = req.body;
+      if (!targetUserId || !reason) {
+        return res.status(400).json({ error: 'targetUserId and reason are required' });
+      }
+
+      const report = new Report({
+        targetUserId,
+        reporterUserId: `${reporterUserId || 'External User'} (via API: ${req.apiKey.botName})`,
+        reporterEmail: 'api-internal@besafe.network',
+        targetDisplayName: targetUserId,
+        reason,
+        evidenceLinks: Array.isArray(evidence) ? evidence : [evidence].filter(Boolean)
+      });
+      await report.save();
+
+      void notifyAdmins('New Report (API)', `A new report has been submitted via API for user ${targetUserId} by ${req.apiKey.botName}.\nReason: ${reason}`).catch(() => null);
+
+      res.status(201).json({ success: true, reportId: report._id, accessToken: (report as any).accessToken });
+    } catch (e) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  // Submit a ban appeal.
+  app.post('/api/v2/appeals', requireWriteScope, submissionLimiter, async (req: any, res) => {
+    try {
+      const { userId, email, reason } = req.body;
+      if (!userId || !email || !reason) {
+        return res.status(400).json({ error: 'userId, email, and reason are required' });
+      }
+
+      const appeal = new Appeal({ userId, email, reason });
+      await safeSaveAppeal(appeal);
+
+      void notifyAdmins('New Ban Appeal (API)', `A new appeal has been submitted via API for user ${userId} by ${req.apiKey.botName}.\nReason: ${reason}`).catch(() => null);
+
+      res.status(201).json({ success: true, appealId: appeal._id, accessToken: (appeal as any).accessToken });
+    } catch (e) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  // Adjust a user's reputation score.
+  app.post('/api/v2/users/:userId/reputation', requireWriteScope, async (req: any, res) => {
+    try {
+      const { userId } = req.params;
+      const { delta, reason, raterId, rating } = req.body;
+
+      let user = await User.findOne({ id: userId });
+      if (!user) user = new User({ id: userId, reputation: 0 });
+
+      const prevScore = user.reputation || 0;
+      let scoreChange = 0;
+
+      if (delta !== undefined && typeof delta === 'number') {
+        scoreChange = Math.max(-50, Math.min(50, delta));
+      } else if (rating !== undefined && (rating === 1 || rating === -1)) {
+        scoreChange = rating;
+        const effectiveRater = raterId || 'bot';
+        await ReputationRating.findOneAndUpdate(
+          { userId, raterId: `${effectiveRater}_api_${req.apiKey.botId || 'dev'}` },
+          { rating, updatedAt: new Date() },
+          { upsert: true }
+        );
+      } else {
+        return res.status(400).json({ error: 'Must provide delta (number) or rating (1 or -1)' });
+      }
+
+      user.reputation = prevScore + scoreChange;
+      user.trustIndex = calculateDynamicTrustIndex({
+        isDangerous: !!user.isDangerous,
+        isBanned: !!user.isBanned,
+        reputation: user.reputation,
+        isTrusted: !!user.isTrusted
+      });
+      user.updatedAt = new Date();
+      await user.save();
+
+      await new Log({
+        action: 'API_REPUTATION_ADJUST',
+        adminId: `API:${req.apiKey.botName}`,
+        targetId: userId,
+        details: `Reputation adjusted via API v2 by ${req.apiKey.botName}: ${prevScore} -> ${user.reputation} (${reason || 'no reason'})`
+      }).save().catch(() => null);
+
+      res.json({
+        success: true,
+        userId,
+        previousScore: prevScore,
+        newScore: user.reputation,
+        trustIndex: user.trustIndex
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to adjust reputation' });
+    }
+  });
+
+  // Submit an age verification request.
+  app.post('/api/v2/verifications', requireAdminScope, submissionLimiter, async (req: any, res) => {
+    try {
+      const { userId, idPhoto, facePhoto, dob } = req.body;
+      if (!userId || !idPhoto || !facePhoto || !dob) {
+        return res.status(400).json({ error: 'Missing required fields (userId, idPhoto, facePhoto, dob)' });
+      }
+
+      const request = new VerificationRequest({
+        userId,
+        idPhoto,
+        facePhoto,
+        dob: new Date(dob)
+      });
+      await request.save();
+
+      void notifyAdmins('New Age Verification (API)', `A new verification request has been submitted via API for user ${userId} by ${req.apiKey.botName}.`).catch(() => null);
+
+      res.status(201).json({
+        success: true,
+        requestId: request._id,
+        message: 'Verification request queued for investigator review.'
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  // Update guild node settings (allowlisted keys only).
+  app.put('/api/v2/guilds/:guildId/settings', requireAdminScope, async (req: any, res) => {
+    try {
+      const { guildId } = req.params;
+      const body = req.body || {};
+      const { name, settings, ...directSettings } = body;
+      const incoming: Record<string, any> = {
+        ...directSettings,
+        ...(typeof settings === 'object' && settings !== null ? settings : {})
+      };
+      const cleanedSettings: Record<string, any> = {};
+      for (const key of Object.keys(incoming)) {
+        if (ALLOWED_GUILD_SETTINGS.has(key)) cleanedSettings[key] = incoming[key];
+      }
+      if (cleanedSettings.vrchatGroupId) {
+        cleanedSettings.vrchatGroupId = extractVRChatGroupId(cleanedSettings.vrchatGroupId);
+      }
+
+      let guild = await Guild.findOne({ id: guildId });
+      if (!guild) {
+        guild = new Guild({ id: guildId, name: name || `Guild ${guildId}`, settings: {} });
+      } else if (name) {
+        guild.name = name;
+      }
+
+      guild.settings = { ...(guild.settings || {}), ...cleanedSettings } as any;
+      guild.updatedAt = new Date();
+      await guild.save();
+
+      res.json({
+        success: true,
+        guildId: guild.id,
+        name: guild.name || `Discord Guild ${guild.id}`,
+        settings: publicGuildSettings(guild.settings)
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to update guild settings' });
+    }
+  });
+
+  // Trigger a ban sync for one guild: every globally banned/threat subject is
+  // re-enforced into just this guild, in the background.
+  app.post('/api/v2/guilds/:guildId/sync-bans', requireAdminScope, async (req: any, res) => {
+    try {
+      const { guildId } = req.params;
+      const guild = await Guild.findOne({ id: guildId });
+
+      const bannedUsers = await User.find({ isBanned: true }).select('id banReason').lean();
+      const activeCases = await BanCase.find({ status: 'active' }).select('discordAccounts caseNumber reason').lean();
+      const targetIds = new Set<string>();
+      for (const u of bannedUsers) targetIds.add(u.id);
+      for (const c of activeCases) {
+        for (const d of (c as any).discordAccounts || []) {
+          if (d.discordId) targetIds.add(d.discordId);
+        }
+      }
+
+      const guildPayload = [{
+        id: guildId,
+        staffChannelId: guild?.settings?.staffChannelId,
+        logChannelId: guild?.settings?.logChannelId
+      }];
+
+      void (async () => {
+        for (const targetId of targetIds) {
+          await serviceClient.enforceDiscordBan(targetId, targetId, 'Guild ban sync', guildPayload).catch(() => null);
+        }
+      })();
+
+      res.status(202).json({
+        success: true,
+        guildId,
+        syncQueued: true,
+        targetsEnforced: targetIds.size,
+        syncedAt: new Date()
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to sync guild bans' });
+    }
+  });
+
+  // Add an entry to a custom banlist.
+  app.post('/api/v2/banlists/:listId/entries', requireAdminScope, async (req: any, res) => {
+    try {
+      const banlist = await resolveBanlist(req.params.listId);
+      if (!banlist) return res.status(404).json({ error: 'Custom banlist not found' });
+
+      const { type, targetId, reason } = req.body;
+      if (!type || !targetId || !['discord', 'vrchat'].includes(type)) {
+        return res.status(400).json({ error: 'type (discord|vrchat) and targetId are required' });
+      }
+
+      const normalizedTargetId = String(targetId).trim();
+      const isDuplicate = banlist.entries.some((e: any) => e.type === type && e.targetId.toLowerCase() === normalizedTargetId.toLowerCase());
+      if (isDuplicate) {
+        return res.status(409).json({ error: 'This subject is already blacklisted in this custom banlist.' });
+      }
+
+      const newEntry: any = {
+        type,
+        targetId: normalizedTargetId,
+        reason: reason?.trim() || `Added via API by ${req.apiKey.botName}`,
+        createdAt: new Date()
+      };
+
+      banlist.entries.push(newEntry);
+      banlist.updatedAt = new Date();
+      await banlist.save();
+
+      await enqueueEnforcement('custom-ban', { entry: newEntry, listId: banlist._id.toString(), listName: banlist.name }, newEntry.targetId);
+
+      const created = banlist.entries[banlist.entries.length - 1];
+      res.status(201).json({
+        success: true,
+        entryId: created?._id,
+        listId: banlist._id.toString(),
+        enforcementQueued: true
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to add entry to custom banlist' });
+    }
+  });
+
+  // Remove an entry from a custom banlist.
+  app.delete('/api/v2/banlists/:listId/entries/:targetId', requireAdminScope, async (req: any, res) => {
+    try {
+      const banlist = await resolveBanlist(req.params.listId);
+      if (!banlist) return res.status(404).json({ error: 'Custom banlist not found' });
+
+      const { targetId } = req.params;
+      const initialLength = banlist.entries.length;
+      const removedEntries = banlist.entries.filter((e: any) => e._id.toString() === targetId || e.targetId.toLowerCase() === targetId.toLowerCase());
+      banlist.entries = banlist.entries.filter((e: any) => e._id.toString() !== targetId && e.targetId.toLowerCase() !== targetId.toLowerCase()) as any;
+
+      if (banlist.entries.length === initialLength) {
+        return res.status(404).json({ error: 'Target entry not found in this banlist' });
+      }
+
+      banlist.updatedAt = new Date();
+      await banlist.save();
+
+      for (const removed of removedEntries) {
+        await enqueueEnforcement('custom-unban', { entry: { type: (removed as any).type, targetId: (removed as any).targetId }, listId: banlist._id.toString(), listName: banlist.name }, (removed as any).targetId);
+      }
+
+      res.json({ success: true, deleted: true, targetId, enforcementQueued: removedEntries.length > 0 });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to delete entry from custom banlist' });
+    }
+  });
+
+  // =========================================================================
+  // KEY APPLICATION (unauthenticated)
+  // =========================================================================
+
+  app.post('/api/v2/keys/apply', submissionLimiter, async (req, res) => {
+    try {
+      const {
+        projectName,
+        ownerDiscordId,
+        contactEmail,
+        intendedUse,
+        serverCount,
+        tier
+      } = req.body;
+
+      const finalBotName = (projectName || '').trim();
+      const finalBotId = (ownerDiscordId || 'Pending Verification').trim();
+      const finalEmail = (contactEmail || '').trim().toLowerCase();
+      const finalPurpose = (intendedUse || '').trim();
+      const requestedScope = tier === 'read' ? 'read' : 'write';
+
+      if (!finalBotName || !finalEmail || !finalPurpose) {
+        return res.status(400).json({ error: 'Missing required application fields (projectName, contactEmail, intendedUse)' });
+      }
+
+      const request = new ApiKeyRequest({
+        botName: finalBotName,
+        botId: finalBotId,
+        serverCount: Number(serverCount) || 1,
+        developerEmail: finalEmail,
+        purpose: finalPurpose,
+        requestedScope
+      });
+      await request.save();
+
+      void notifyAdmins('New API Key Application', `New API key request from ${finalBotName} (${finalEmail}) — tier: ${requestedScope}\n${finalPurpose}`).catch(() => null);
+
+      res.status(201).json({
+        success: true,
+        requestId: request._id,
+        status: request.status,
+        tier: requestedScope,
+        message: 'Application submitted for administrative review.'
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to submit application' });
+    }
+  });
+
+  app.get('/api/v2/keys/status', async (req, res) => {
+    try {
+      const email = req.query.email ? String(req.query.email).trim().toLowerCase() : '';
+      const requestId = req.query.requestId ? String(req.query.requestId).trim() : '';
+
+      if (!email && !requestId) {
+        return res.status(400).json({ error: 'Provide email or requestId query parameter to check status.' });
+      }
+
+      let requests: any[] = [];
+      if (requestId && mongoose.Types.ObjectId.isValid(requestId)) {
+        const single = await ApiKeyRequest.findById(requestId).lean();
+        if (single) requests = [single];
+      }
+      if (requests.length === 0 && email) {
+        requests = await ApiKeyRequest.find({ developerEmail: new RegExp(`^${escapeRegex(email)}$`, 'i') })
+          .sort({ createdAt: -1 })
+          .limit(10)
+          .lean();
+      }
+
+      // Check if an active ApiKey has been issued for this email
+      const issuedKeys = email
+        ? await ApiKey.find({ ownerEmail: new RegExp(`^${escapeRegex(email)}$`, 'i') })
+            .select('botName botId scope isRevoked createdAt lastUsedAt')
+            .sort({ createdAt: -1 })
+            .lean()
+        : [];
+
+      if (requests.length === 0 && issuedKeys.length === 0) {
+        return res.status(404).json({ error: 'No application found for the provided identifier.' });
+      }
+
+      res.json({
+        success: true,
+        count: requests.length,
+        applications: requests.map((r: any) => ({
+          requestId: r._id,
+          botName: r.botName,
+          botId: r.botId,
+          serverCount: r.serverCount,
+          developerEmail: r.developerEmail,
+          status: r.status,
+          tier: r.requestedScope || 'write',
+          createdAt: r.createdAt
+        })),
+        issuedKeysCount: issuedKeys.filter((k: any) => !k.isRevoked).length,
+        issuedKeys: issuedKeys.map((k: any) => ({
+          botName: k.botName,
+          botId: k.botId,
+          scope: (k as any).scope || 'write',
+          isRevoked: !!k.isRevoked,
+          createdAt: k.createdAt,
+          lastUsedAt: k.lastUsedAt
+        }))
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to check application status' });
+    }
+  });
+}

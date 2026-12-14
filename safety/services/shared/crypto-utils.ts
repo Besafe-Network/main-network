@@ -35,6 +35,24 @@ export function hashSecret(secret: string): string {
  */
 export async function migratePlaintextApiKeys(ApiKey: any, EnterpriseEndpoint: any) {
   try {
+    // Databases created before hashed storage carry NON-sparse unique indexes on
+    // the plaintext key fields (key_1 / apiKey_1). Those indexes treat a missing
+    // field as null, so after at most one hash-only document exists every further
+    // insert fails with E11000 — and the per-document migration saves below fail
+    // the same way. Mongoose never drops or rebuilds existing indexes, so the
+    // stale indexes have to be removed explicitly. IndexNotFound is expected on
+    // fresh databases and after the first successful cleanup.
+    for (const [model, indexName] of [[ApiKey, 'key_1'], [EnterpriseEndpoint, 'apiKey_1']] as const) {
+      try {
+        await model.collection.dropIndex(indexName);
+        console.log(`[Security] Dropped stale non-sparse unique index ${indexName} on ${model.collection.name}.`);
+      } catch (err: any) {
+        if (err?.codeName !== 'IndexNotFound' && err?.code !== 27) {
+          console.warn(`[Security] Could not drop index ${indexName}:`, err?.message || err);
+        }
+      }
+    }
+
     const legacyKeys = await ApiKey.find({ key: { $exists: true, $ne: null } });
     for (const doc of legacyKeys) {
       if (!doc.key) continue;

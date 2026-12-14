@@ -28,7 +28,8 @@ import {
   HelpCircle,
   ExternalLink,
   Shield,
-  BookOpen
+  BookOpen,
+  Package
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
@@ -45,7 +46,7 @@ interface EndpointDoc {
   method: 'GET' | 'POST' | 'DELETE' | 'PUT';
   path: string;
   title: string;
-  category: 'User Safety' | 'Threat Watchlist' | 'Reports & Appeals' | 'Partner Bot API' | 'Custom Banlists' | 'Guild Node Management';
+  category: 'User Safety' | 'Threat Watchlist' | 'Reports & Appeals' | 'Enforcement' | 'Custom Banlists' | 'Guild Node Management';
   requiresAuth?: boolean;
   description: string;
   params: EndpointParam[];
@@ -55,7 +56,7 @@ interface EndpointDoc {
 }
 
 export default function APIDocs() {
-  const baseUrl = typeof window !== 'undefined' ? window.location.origin : 'https://api.besafenetwork.org';
+  const baseUrl = typeof window !== 'undefined' ? window.location.origin : 'https://besafe-network.com';
   const [activeLang, setActiveLang] = useState<'curl' | 'js' | 'python' | 'java' | 'csharp' | 'go'>('curl');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
@@ -65,7 +66,7 @@ export default function APIDocs() {
   // Live Tester Key & Endpoint state
   const [apiKeyInput, setApiKeyInput] = useState<string>('');
   const [testerEndpoint, setTesterEndpoint] = useState<string | null>('get-user-profile');
-  const [testerPathInput, setTesterPathInput] = useState<string>('/api/v1/public/user/123456789012345678');
+  const [testerPathInput, setTesterPathInput] = useState<string>('/api/v2/users/123456789012345678');
   const [testerBodyInput, setTesterBodyInput] = useState<string>('');
   const [testerResult, setTesterResult] = useState<{ status: number; data: any; time: number } | null>(null);
   const [isTesting, setIsTesting] = useState(false);
@@ -84,393 +85,181 @@ export default function APIDocs() {
     'User Safety', 
     'Threat Watchlist', 
     'Reports & Appeals', 
-    'Partner Bot API', 
+    'Enforcement', 
     'Custom Banlists', 
     'Guild Node Management'
   ];
 
   const endpoints: EndpointDoc[] = [
-    // 1. User Safety
+    // --- User Safety (read scope) ---
     {
       id: 'get-user-profile',
       method: 'GET',
-      path: '/api/v1/public/user/:userId',
-      defaultSamplePath: '/api/v1/public/user/123456789012345678',
+      path: '/api/v2/users/:userId',
+      defaultSamplePath: '/api/v2/users/123456789012345678',
       title: 'Detailed User Safety Profile',
       category: 'User Safety',
       requiresAuth: true,
-      description: 'Retrieve full safety status for a Discord User ID or VRChat User ID (usr_...), including global ban state, reputation score, age verification badge, and threat indicators.',
+      description: 'Full safety profile for a Discord User ID or VRChat User ID (usr_...): trust index, threat level, reputation breakdown, ban state with case details, verification status, and linked VRChat accounts. Requires any key tier (read, read/write, or admin).',
       params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
-        { name: 'userId', type: 'string', location: 'path', required: true, description: '18-digit Discord Snowflake ID or VRChat User ID (e.g. usr_1234...)' }
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key (any scope)' },
+        { name: 'userId', type: 'string', location: 'path', required: true, description: '18-digit Discord Snowflake ID or VRChat User ID (usr_...)' }
       ],
       responseSchema: `{
+  "found": true,
   "id": "123456789012345678",
   "username": "example_user",
   "displayName": "Example User",
   "avatarUrl": "https://cdn.discordapp.com/avatars/...",
+  "trustIndex": "BLACKLISTED",
+  "threatLevel": "CRITICAL",
   "reputation": {
-    "score": 15,
-    "isTrusted": true,
-    "warningsCount": 0
+    "score": -20,
+    "vouchCount": 0,
+    "negativeCount": 5,
+    "warningsCount": 2,
+    "isTrusted": false
   },
   "ban": {
-    "isBanned": false,
-    "reason": null,
-    "type": null,
-    "expiresAt": null
+    "isBanned": true,
+    "reason": "Confirmed raid coordination",
+    "severity": "permanent",
+    "bannedBy": "StaffTeam",
+    "bannedAt": "2026-01-15T08:30:00Z",
+    "case": {
+      "caseNumber": "CASE-4123",
+      "title": "Raid Coordination Ring",
+      "severity": "permanent",
+      "status": "active",
+      "evidenceCount": 4
+    }
   },
-  "verification": {
-    "isVerified": true,
-    "verifiedAt": "2026-01-15T08:30:00Z"
+  "flags": {
+    "isDangerous": true,
+    "isThreat": true,
+    "isSuspicious": false,
+    "isTrusted": false,
+    "isVerified": false,
+    "isAdult": false
   },
-  "vrchat": {
-    "vrchatUserId": "usr_8fa091bb-20e1-4bd2-9b2f-3d1221199a41",
-    "vrchatUsername": "ExampleVRC",
-    "linkedAlts": []
-  }
+  "unbanHistory": [],
+  "vrchatAccounts": [
+    { "vrchatUserId": "usr_8fa091bb-...", "vrchatUsername": "ExampleVRC", "isPrimary": true }
+  ],
+  "watchlistUrl": "/watchlist/CASE-4123"
 }`
     },
     {
       id: 'get-quick-check',
       method: 'GET',
-      path: '/api/v1/public/check/:userId',
-      defaultSamplePath: '/api/v1/public/check/123456789012345678',
-      title: 'Rapid Threat & Ban Boolean Check',
+      path: '/api/v2/users/:userId/check',
+      defaultSamplePath: '/api/v2/users/123456789012345678/check',
+      title: 'Lightweight Threat Check',
       category: 'User Safety',
       requiresAuth: true,
-      description: 'Ultra-lightweight endpoint optimized for bot middleware to instantly determine if an incoming user is blacklisted or high-risk.',
+      description: 'Fast boolean safety check optimized for join gates and auto-moderation. No avatar resolution or external lookups — safe to call at high frequency.',
       params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
-        { name: 'userId', type: 'string', location: 'path', required: true, description: 'Target Discord Snowflake ID or VRChat User ID' }
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key (any scope)' },
+        { name: 'userId', type: 'string', location: 'path', required: true, description: 'Discord Snowflake ID or VRChat User ID' }
       ],
       responseSchema: `{
-  "isBanned": false,
-  "isThreat": false,
-  "reputationScore": 15,
-  "isVerified": true,
-  "threatLevel": "LOW"
-}`
-    },
-    {
-      id: 'get-reputation',
-      method: 'GET',
-      path: '/api/v1/public/reputation/:userId',
-      defaultSamplePath: '/api/v1/public/reputation/123456789012345678',
-      title: 'Fast Reputation & Trust Query',
-      category: 'User Safety',
-      requiresAuth: true,
-      description: 'Query positive or negative community standing, vouch count, and automated trustworthiness rating.',
-      params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
-        { name: 'userId', type: 'string', location: 'path', required: true, description: 'Target Discord User ID' }
-      ],
-      responseSchema: `{
-  "userId": "123456789012345678",
-  "score": 25,
-  "tier": "TRUSTED",
-  "vouchCount": 8,
-  "incidentCount": 0,
-  "lastEvaluated": "2026-03-01T12:00:00Z"
+  "found": true,
+  "id": "123456789012345678",
+  "isBanned": true,
+  "isThreat": true,
+  "isDangerous": true,
+  "isTrusted": false,
+  "isVerified": false,
+  "trustIndex": "BLACKLISTED",
+  "threatLevel": "CRITICAL",
+  "reputationScore": -20,
+  "banReason": "Confirmed raid coordination",
+  "caseNumber": "CASE-4123"
 }`
     },
     {
       id: 'get-unified-lookup',
       method: 'GET',
-      path: '/api/v1/public/lookup/:query',
-      defaultSamplePath: '/api/v1/public/lookup/usr_8fa091bb-20e1-4bd2-9b2f-3d1221199a41',
-      title: 'Unified Multi-Platform Search',
+      path: '/api/v2/lookup?q=example',
+      defaultSamplePath: '/api/v2/lookup?q=example',
+      title: 'Cross-Platform Subject Lookup',
       category: 'User Safety',
       requiresAuth: true,
-      description: 'Search across the entire safety database by Discord ID, username handle, or VRChat User ID / Display Name.',
+      description: 'Search across Discord IDs, Discord usernames, VRChat user IDs and VRChat usernames. Returns up to 20 matched identities with their high-level safety flags.',
       params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
-        { name: 'query', type: 'string', location: 'path', required: true, description: 'Snowflake ID, VRC ID (usr_...), or exact handle' }
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key (any scope)' },
+        { name: 'q', type: 'string', location: 'query', required: true, description: 'User ID or username fragment to search for' }
       ],
       responseSchema: `{
+  "count": 1,
   "results": [
     {
-      "platform": "vrchat",
-      "vrchatUserId": "usr_8fa091bb-20e1-4bd2-9b2f-3d1221199a41",
+      "platform": "discord",
+      "discordId": "123456789012345678",
+      "tag": "example_user",
+      "vrchatUserId": "usr_8fa091bb-...",
       "vrchatUsername": "ExampleVRC",
       "isBanned": false,
-      "linkedDiscordId": "123456789012345678"
+      "isDangerous": false,
+      "reputation": 15,
+      "isVerified": true
     }
   ]
 }`
     },
-
-    {
-      id: 'get-geo-compliance',
-      method: 'GET',
-      path: '/api/geo',
-      defaultSamplePath: '/api/geo',
-      title: 'Geo Visitor Locale & Social Age Requirement API',
-      category: 'User Safety',
-      description: 'Detects the visiting user country and locale, returning the legally mandated minimal age requirement for social media platforms and whether government ID verification is required for that jurisdiction.',
-      params: [
-        { name: 'country', type: 'string', location: 'query', required: false, description: 'Optional 2-letter ISO country code override (e.g. US, DE, AU, FR, KR, GB)' },
-        { name: 'locale', type: 'string', location: 'query', required: false, description: 'Optional locale tag override (e.g. en-US, de-DE, ko-KR)' }
-      ],
-      responseSchema: `{
-  "success": true,
-  "locale": "en-US",
-  "countryCode": "US",
-  "countryName": "United States",
-  "minimalAgeRequirement": 13,
-  "minAgeSocial": 13,
-  "idVerificationRequired": false,
-  "isIdVerificationRequired": false,
-  "regulatoryFramework": "COPPA (15 U.S.C. §§ 6501–6506)",
-  "notes": "Federal COPPA baseline age is 13. State statutes enforce age verification and parental approval on high-risk platforms.",
-  "clientIp": "192.0.2.1",
-  "detectedFrom": "cf_ipcountry_header"
-}`
-    },
-
-    // 2. Threat Watchlist
+    // --- Threat Watchlist (read scope) ---
     {
       id: 'get-watchlist',
       method: 'GET',
-      path: '/api/v1/public/watchlist',
-      defaultSamplePath: '/api/v1/public/watchlist',
-      title: 'High-Priority Threat Watchlist',
+      path: '/api/v2/watchlist',
+      defaultSamplePath: '/api/v2/watchlist?limit=50',
+      title: 'Dangerous Persons Watchlist Feed',
       category: 'Threat Watchlist',
       requiresAuth: true,
-      description: 'Returns the feed of confirmed dangerous individuals, serial raiders, predatory accounts, and active network alerts.',
+      description: 'Curated feed of confirmed high-risk individuals and dangerous ban cases. Combines case-file intelligence with legacy threat records, deduplicated.',
       params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
-        { name: 'limit', type: 'integer', location: 'query', required: false, description: 'Results limit (default: 50, max: 100)' },
-        { name: 'severity', type: 'string', location: 'query', required: false, description: 'Filter by severity (CRITICAL, HIGH, MEDIUM)' }
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key (any scope)' },
+        { name: 'limit', type: 'number', location: 'query', required: false, description: 'Max entries to return (default 50, max 1000)' },
+        { name: 'severity', type: 'string', location: 'query', required: false, description: 'Filter by severity: CRITICAL, HIGH, or MEDIUM' }
       ],
       responseSchema: `{
-  "count": 42,
-  "entries": [
+  "count": 1,
+  "results": [
     {
-      "id": "100200300400500600",
-      "tag": "bad_actor#0000",
-      "reason": "Severe Raiding & Harassment Network Coordinator",
+      "caseNumber": "CASE-4123",
+      "id": "123456789012345678",
+      "displayName": "Known Raider",
+      "avatarUrl": "https://cdn.discordapp.com/avatars/...",
+      "reason": "Coordinated multiple server raids",
       "severity": "CRITICAL",
-      "addedAt": "2026-02-10T14:22:00Z",
+      "trustIndex": "BLACKLISTED",
+      "isBanned": true,
+      "status": "active",
       "evidenceCount": 4,
-      "vrchatAccounts": ["usr_1111-2222-3333"]
+      "discordAccounts": [{ "discordId": "123456789012345678", "username": "raider" }],
+      "vrchatAccounts": [],
+      "addedAt": "2026-01-15T08:30:00Z",
+      "updatedAt": "2026-02-01T10:00:00Z"
     }
   ]
 }`
     },
+    // --- Enforcement (admin scope) ---
     {
-      id: 'get-watchlist-dossier',
-      method: 'GET',
-      path: '/api/v1/public/watchlist/:userId',
-      defaultSamplePath: '/api/v1/public/watchlist/100200300400500600',
-      title: 'Individual Threat Dossier & Evidence',
-      category: 'Threat Watchlist',
-      requiresAuth: true,
-      description: 'Retrieve investigative dossier, redacted proof screenshots, linked alternate accounts, and moderation timeline for a specific offender.',
-      params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
-        { name: 'userId', type: 'string', location: 'path', required: true, description: 'Target Discord or VRChat User ID' }
-      ],
-      responseSchema: `{
-  "userId": "100200300400500600",
-  "alias": "BadActorNet",
-  "threatType": "MALICIOUS_RAID_ORGANIZER",
-  "status": "GLOBALLY_BANNED",
-  "evidence": [
-    {
-      "type": "SCREENSHOT",
-      "url": "https://cdn.besafenetwork.org/evidence/e_9981.jpg",
-      "description": "Coordination chat logs"
-    }
-  ],
-  "associatedAlts": ["usr_1111-2222-3333", "200300400500600700"]
-}`
-    },
-
-    // 3. Reports & Appeals
-    {
-      id: 'post-submit-report',
+      id: 'post-ban',
       method: 'POST',
-      path: '/api/v1/public/report',
-      defaultSamplePath: '/api/v1/public/report',
-      title: 'Submit Safety Incident Report',
-      category: 'Reports & Appeals',
+      path: '/api/v2/bans',
+      defaultSamplePath: '/api/v2/bans',
+      title: 'Issue Global Ban',
+      category: 'Enforcement',
       requiresAuth: true,
-      description: 'Submit an incident report against a dangerous Discord user or VRChat user with description, evidence URLs, and optional reporter notification address.',
+      description: 'Record a global threat ban. The ban is written instantly and cross-platform enforcement (all linked Discord guilds + VRChat groups) is queued and processed in the background. Requires an admin key — issued directly by staff.',
       params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
-        { name: 'targetUserId', type: 'string', location: 'body', required: true, description: 'Target Discord snowflake ID or VRChat user ID' },
-        { name: 'reason', type: 'string', location: 'body', required: true, description: 'Detailed justification of the safety violation' },
-        { name: 'evidence', type: 'array', location: 'body', required: false, description: 'Array of valid proof URLs or base64 image data' },
-        { name: 'reporterUserId', type: 'string', location: 'body', required: false, description: 'Reporter Discord ID or Email address to receive updates' },
-        { name: 'vrchatUsername', type: 'string', location: 'body', required: false, description: 'Associated VRChat display name if applicable' }
-      ],
-      sampleBody: {
-        targetUserId: "987654321098765432",
-        reason: "User distributed malicious token grabber links in voice lobbies.",
-        evidence: ["https://example.com/screenshot1.png"],
-        reporterUserId: "reporter@example.com",
-        vrchatUsername: "SuspiciousAvatar"
-      },
-      responseSchema: `{
-  "success": true,
-  "reportId": "rep_67bc418a01f92e",
-  "message": "Report logged and assigned to staff triage queue."
-}`
-    },
-    {
-      id: 'post-submit-appeal',
-      method: 'POST',
-      path: '/api/v1/public/appeal',
-      defaultSamplePath: '/api/v1/public/appeal',
-      title: 'Submit Ban Dispute Appeal',
-      category: 'Reports & Appeals',
-      requiresAuth: true,
-      description: 'File an administrative dispute request against a global ban or blacklisting decision.',
-      params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
-        { name: 'userId', type: 'string', location: 'body', required: true, description: 'Your Discord Snowflake ID or VRChat User ID' },
-        { name: 'email', type: 'string', location: 'body', required: true, description: 'Contact email to receive resolution notification' },
-        { name: 'reason', type: 'string', location: 'body', required: true, description: 'Explanation and context defending your appeal' },
-        { name: 'evidence', type: 'array', location: 'body', required: false, description: 'Supporting evidence links or images' }
-      ],
-      sampleBody: {
-        userId: "123456789012345678",
-        email: "user@example.com",
-        reason: "My account was compromised on March 2nd and has since been secured with 2FA.",
-        evidence: ["https://example.com/support_ticket.png"]
-      },
-      responseSchema: `{
-  "success": true,
-  "appealId": "apl_77af11209cc",
-  "status": "PENDING_REVIEW",
-  "message": "Appeal successfully submitted. You will receive an email upon review."
-}`
-    },
-    {
-      id: 'get-appeal-status',
-      method: 'GET',
-      path: '/api/v1/public/appeal-status/:userId',
-      defaultSamplePath: '/api/v1/public/appeal-status/123456789012345678',
-      title: 'Check Appeal Review Status',
-      category: 'Reports & Appeals',
-      requiresAuth: true,
-      description: 'Check the real-time status, investigator notes, or decision for a submitted appeal. Requires the appeal access token returned when the appeal was submitted.',
-      params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
-        { name: 'userId', type: 'string', location: 'path', required: true, description: 'Discord User ID associated with appeal' },
-        { name: 'token', type: 'string', location: 'query', required: true, description: 'Appeal access token returned at submission time' }
-      ],
-      responseSchema: `{
-  "hasActiveAppeal": true,
-  "status": "UNDER_INVESTIGATION",
-  "submittedAt": "2026-03-02T10:15:00Z",
-  "lastStaffNote": "Awaiting security log verification."
-}`
-    },
-    {
-      id: 'post-apply-api-key',
-      method: 'POST',
-      path: '/api/v1/public/apply-key',
-      defaultSamplePath: '/api/v1/public/apply-key',
-      title: 'Apply for Developer API Key',
-      category: 'Reports & Appeals',
-      description: 'Request elevated Developer / Partner API credentials for high-throughput automated safety pipelines.',
-      params: [
-        { name: 'projectName', type: 'string', location: 'body', required: true, description: 'Name of bot or safety integration' },
-        { name: 'ownerDiscordId', type: 'string', location: 'body', required: true, description: 'Discord Snowflake ID of the bot author' },
-        { name: 'contactEmail', type: 'string', location: 'body', required: true, description: 'Official contact email' },
-        { name: 'intendedUse', type: 'string', location: 'body', required: true, description: 'Detailed operational overview' }
-      ],
-      sampleBody: {
-        projectName: "Aegis Guard Bot",
-        ownerDiscordId: "123456789012345678",
-        contactEmail: "developer@aegisguard.io",
-        intendedUse: "Real-time auto-moderation for 200+ partnered community servers."
-      },
-      responseSchema: `{
-  "success": true,
-  "requestId": "req_key_991823",
-  "message": "Application submitted for administrative review."
-}`
-    },
-
-    // 4. Partner Bot API (Elevated)
-    {
-      id: 'post-enterprise-age-verify',
-      method: 'POST',
-      path: '/api/v1/enterprise/age-verify',
-      defaultSamplePath: '/api/v1/enterprise/age-verify',
-      title: 'Enterprise Age Verification Check & Webhook',
-      category: 'Partner Bot API',
-      requiresAuth: true,
-      description: 'Check if an external website or platform user is verified 18+ by their email address. If verified, sends a signed POST callback to your registered webhook with mail, userid, dob, and status: approved. If denied/unverified, sends a POST callback with status: denied.',
-      params: [
-        { name: 'Authorization', type: 'string', location: 'header', required: true, description: 'Bearer <your_enterprise_token> or x-api-key' },
-        { name: 'mail', type: 'string', location: 'body', required: true, description: 'User email address to check for verified status' },
-        { name: 'userid', type: 'string', location: 'body', required: false, description: 'User ID for that specific external platform' },
-        { name: 'callbackUrl', type: 'string', location: 'body', required: false, description: 'Optional override for the destination POST webhook endpoint' }
-      ],
-      sampleBody: {
-        mail: "user@example.com",
-        userid: "external_usr_84920",
-        callbackUrl: "https://yourwebsite.com/api/age-verify-callback"
-      },
-      responseSchema: `{
-  "success": true,
-  "status": "approved",
-  "mail": "user@example.com",
-  "userid": "external_usr_84920",
-  "dob": "1999-06-15",
-  "callbackUrl": "https://yourwebsite.com/api/age-verify-callback",
-  "callbackDelivered": true,
-  "callbackHttpStatus": 200,
-  "message": "Age verification verified: user is confirmed 18+"
-}`
-    },
-    {
-      id: 'post-private-verify',
-      method: 'POST',
-      path: '/api/v1/private/verify',
-      defaultSamplePath: '/api/v1/private/verify',
-      title: 'Programmatic 18+ Verification Request',
-      category: 'Partner Bot API',
-      requiresAuth: true,
-      description: 'Submit a user for manual 18+ age verification review directly from your partner bot or web dashboard.',
-      params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
-        { name: 'userId', type: 'string', location: 'body', required: true, description: 'Target Discord User ID to verify' },
-        { name: 'idPhoto', type: 'string', location: 'body', required: true, description: 'Base64 encoded string of photo ID' },
-        { name: 'facePhoto', type: 'string', location: 'body', required: true, description: 'Base64 encoded string of live selfie' },
-        { name: 'dob', type: 'string', location: 'body', required: true, description: 'User birth date (YYYY-MM-DD)' }
-      ],
-      sampleBody: {
-        userId: "123456789012345678",
-        idPhoto: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA...",
-        facePhoto: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA...",
-        dob: "2002-04-12"
-      },
-      responseSchema: `{
-  "success": true,
-  "requestId": "vrf_2026_9901",
-  "message": "Verification request queued for investigator review."
-}`
-    },
-    {
-      id: 'post-private-ban',
-      method: 'POST',
-      path: '/api/v1/private/ban',
-      defaultSamplePath: '/api/v1/private/ban',
-      title: 'Remote Partner Bot Global Ban Sync',
-      category: 'Partner Bot API',
-      requiresAuth: true,
-      description: 'Trigger an immediate global threat ban across all connected Discord servers and VRChat groups.',
-      params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
-        { name: 'userId', type: 'string', location: 'body', required: true, description: 'Target Discord Snowflake ID or VRChat User ID' },
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
+        { name: 'userId', type: 'string', location: 'body', required: true, description: 'Target Discord Snowflake ID' },
         { name: 'reason', type: 'string', location: 'body', required: true, description: 'Reason for global ban' },
         { name: 'vrchatUserId', type: 'string', location: 'body', required: false, description: 'Linked VRChat User ID (usr_...)' },
-        { name: 'evidence', type: 'array', location: 'body', required: false, description: 'Array of evidence proof URLs' }
+        { name: 'evidence', type: 'array', location: 'body', required: false, description: 'Array of evidence URLs' }
       ],
       sampleBody: {
         userId: "888777666555444333",
@@ -482,285 +271,326 @@ export default function APIDocs() {
   "success": true,
   "banned": true,
   "userId": "888777666555444333",
-  "enforcedDiscordGuilds": 14,
-  "enforcedVRChatGroups": 3
+  "enforcementQueued": true,
+  "message": "Global ban recorded. Cross-platform enforcement is processing in the background."
 }`
     },
     {
-      id: 'post-private-unban',
-      method: 'POST',
-      path: '/api/v1/private/unban',
-      defaultSamplePath: '/api/v1/private/unban',
-      title: 'Remote Global Unban Request',
-      category: 'Partner Bot API',
+      id: 'delete-ban',
+      method: 'DELETE',
+      path: '/api/v2/bans/:userId',
+      defaultSamplePath: '/api/v2/bans/888777666555444333',
+      title: 'Lift Global Ban',
+      category: 'Enforcement',
       requiresAuth: true,
-      description: 'Lifts global ban status and initiates automatic unbans across Discord guilds and connected VRChat groups with a 20-second verification sweep.',
+      description: 'Lift a global ban. If the subject has an active ban case, the entire case is lifted across all linked accounts. Enforcement is queued and processed in the background. Requires an admin key — issued directly by staff.',
       params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
-        { name: 'userId', type: 'string', location: 'body', required: true, description: 'Target Discord User ID to unban' },
-        { name: 'reason', type: 'string', location: 'body', required: true, description: 'Administrative unban reason' }
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
+        { name: 'userId', type: 'string', location: 'path', required: true, description: 'Discord Snowflake ID or VRChat User ID to unban' },
+        { name: 'reason', type: 'string', location: 'body', required: false, description: 'Reason for lifting the ban' }
       ],
-      sampleBody: {
-        userId: "888777666555444333",
-        reason: "Dispute resolved by Lead Security Officer"
-      },
+      sampleBody: { reason: "Appeal approved after review" },
       responseSchema: `{
   "success": true,
   "unbanned": true,
   "userId": "888777666555444333",
-  "message": "Global unban initiated across all Discord guilds and VRChat groups. Follow-up 20s verification scheduled."
+  "enforcementQueued": true,
+  "message": "Global unban recorded. Cross-platform enforcement is processing in the background."
 }`
     },
     {
-      id: 'post-private-rep-adjust',
+      id: 'post-reputation',
       method: 'POST',
-      path: '/api/v1/private/rep-adjust',
-      defaultSamplePath: '/api/v1/private/rep-adjust',
-      title: 'Programmatic Reputation Delta Adjustment',
-      category: 'Partner Bot API',
+      path: '/api/v2/users/:userId/reputation',
+      defaultSamplePath: '/api/v2/users/123456789012345678/reputation',
+      title: 'Adjust User Reputation',
+      category: 'Enforcement',
       requiresAuth: true,
-      description: 'Adjust reputation points up or down based on verified in-game behavior or bot moderation actions.',
+      description: 'Adjust a subject reputation score. Provide either an absolute delta (clamped to ±50) or a single vouch/flag rating. Requires a read/write or admin key.',
       params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
-        { name: 'userId', type: 'string', location: 'body', required: true, description: 'Target Discord User ID' },
-        { name: 'delta', type: 'number', location: 'body', required: true, description: 'Score delta (-50 to +50)' },
-        { name: 'reason', type: 'string', location: 'body', required: true, description: 'Reason for score modification' }
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
+        { name: 'userId', type: 'string', location: 'path', required: true, description: 'Target Discord User ID' },
+        { name: 'delta', type: 'number', location: 'body', required: false, description: 'Score adjustment, clamped to ±50' },
+        { name: 'rating', type: 'number', location: 'body', required: false, description: '1 (vouch) or -1 (flag) — alternative to delta' },
+        { name: 'reason', type: 'string', location: 'body', required: false, description: 'Audit reason for the adjustment' }
       ],
-      sampleBody: {
-        userId: "123456789012345678",
-        delta: 5,
-        reason: "Completed 30 days of active community helper status"
-      },
+      sampleBody: { delta: -5, reason: "Spamming phishing links" },
       responseSchema: `{
   "success": true,
   "userId": "123456789012345678",
-  "previousScore": 20,
-  "newScore": 25
+  "previousScore": 15,
+  "newScore": 10,
+  "trustIndex": "ALL CLEAR"
 }`
     },
-
-    // 5. Custom Banlists
+    {
+      id: 'post-verification',
+      method: 'POST',
+      path: '/api/v2/verifications',
+      defaultSamplePath: '/api/v2/verifications',
+      title: 'Submit Age Verification',
+      category: 'Enforcement',
+      requiresAuth: true,
+      description: 'Submit an age verification request for investigator review, including ID document and face photo. Requires an admin key — issued directly by staff.',
+      params: [
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
+        { name: 'userId', type: 'string', location: 'body', required: true, description: 'Target Discord User ID' },
+        { name: 'idPhoto', type: 'string', location: 'body', required: true, description: 'Base64-encoded ID document photo' },
+        { name: 'facePhoto', type: 'string', location: 'body', required: true, description: 'Base64-encoded face photo' },
+        { name: 'dob', type: 'string', location: 'body', required: true, description: 'Date of birth (ISO 8601)' }
+      ],
+      sampleBody: { userId: "123456789012345678", idPhoto: "data:image/jpeg;base64,...", facePhoto: "data:image/jpeg;base64,...", dob: "1999-05-15" },
+      responseSchema: `{
+  "success": true,
+  "requestId": "67a1b2c3d4e5f6a7b8c9d0e1",
+  "message": "Verification request queued for investigator review."
+}`
+    },
+    // --- Reports & Appeals (write scope) ---
+    {
+      id: 'post-submit-report',
+      method: 'POST',
+      path: '/api/v2/reports',
+      defaultSamplePath: '/api/v2/reports',
+      title: 'Submit Safety Report',
+      category: 'Reports & Appeals',
+      requiresAuth: true,
+      description: 'File a safety report against a subject for moderator review. Returns an access token that can be used to track the report thread. Requires a read/write or admin key.',
+      params: [
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
+        { name: 'targetUserId', type: 'string', location: 'body', required: true, description: 'Subject Discord or VRChat User ID' },
+        { name: 'reason', type: 'string', location: 'body', required: true, description: 'Report reason/details' },
+        { name: 'reporterUserId', type: 'string', location: 'body', required: false, description: 'Reporter user ID in your system' },
+        { name: 'evidence', type: 'array', location: 'body', required: false, description: 'Evidence URLs' }
+      ],
+      sampleBody: { targetUserId: "888777666555444333", reason: "Distributing malware links", evidence: ["https://example.com/proof.png"] },
+      responseSchema: `{
+  "success": true,
+  "reportId": "67a1b2c3d4e5f6a7b8c9d0e1",
+  "accessToken": "9f8e7d6c5b4a..."
+}`
+    },
+    {
+      id: 'post-submit-appeal',
+      method: 'POST',
+      path: '/api/v2/appeals',
+      defaultSamplePath: '/api/v2/appeals',
+      title: 'Submit Ban Appeal',
+      category: 'Reports & Appeals',
+      requiresAuth: true,
+      description: 'Submit a ban appeal on behalf of a user for administrative review. Returns an access token for tracking the appeal thread. Requires a read/write or admin key.',
+      params: [
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
+        { name: 'userId', type: 'string', location: 'body', required: true, description: 'Appellant Discord or VRChat User ID' },
+        { name: 'email', type: 'string', location: 'body', required: true, description: 'Contact email for the appellant' },
+        { name: 'reason', type: 'string', location: 'body', required: true, description: 'Appeal justification' }
+      ],
+      sampleBody: { userId: "888777666555444333", email: "user@example.com", reason: "Ban was issued in error, I was never involved." },
+      responseSchema: `{
+  "success": true,
+  "appealId": "67a1b2c3d4e5f6a7b8c9d0e1",
+  "accessToken": "9f8e7d6c5b4a..."
+}`
+    },
+    // --- Custom Banlists ---
     {
       id: 'get-custom-banlist',
       method: 'GET',
-      path: '/api/v1/banlists/:listId',
-      defaultSamplePath: '/api/v1/banlists/bl_custom_vrchat_raiders',
-      title: 'Query Custom Banlist Entries',
+      path: '/api/v2/banlists/:listId',
+      defaultSamplePath: '/api/v2/banlists/my-community-list',
+      title: 'Fetch Custom Banlist',
       category: 'Custom Banlists',
       requiresAuth: true,
-      description: 'Fetch all entries, targets, and metadata from an organization-specific or community custom banlist.',
+      description: 'Retrieve a custom banlist with all entries. Accepts either the list ObjectId or its exact name. Requires any key tier (read, read/write, or admin).',
       params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Developer API Key' },
-        { name: 'listId', type: 'string', location: 'path', required: true, description: 'Unique Banlist ID slug' }
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
+        { name: 'listId', type: 'string', location: 'path', required: true, description: 'Banlist ObjectId or exact name' }
       ],
       responseSchema: `{
-  "listId": "bl_custom_vrchat_raiders",
-  "name": "VRChat Crash Avatar Distributers",
-  "entryCount": 18,
+  "listId": "67a1b2c3d4e5f6a7b8c9d0e1",
+  "name": "my-community-list",
+  "entryCount": 2,
   "entries": [
     {
-      "type": "vrchat",
-      "targetId": "usr_99182390-11aa-4bb2",
-      "reason": "Crashing public event instances",
-      "addedAt": "2026-02-18T19:00:00Z"
+      "id": "67a1b2c3d4e5f6a7b8c9d0e2",
+      "type": "discord",
+      "targetId": "888777666555444333",
+      "reason": "Known scammer",
+      "addedAt": "2026-01-15T08:30:00Z"
     }
   ]
 }`
     },
     {
-      id: 'post-banlist-entry',
-      method: 'POST',
-      path: '/api/v1/banlists/:listId/entries',
-      defaultSamplePath: '/api/v1/banlists/bl_custom_vrchat_raiders/entries',
-      title: 'Add Entry to Custom Banlist',
+      id: 'get-banlist-export',
+      method: 'GET',
+      path: '/api/v2/banlists/:listId/export',
+      defaultSamplePath: '/api/v2/banlists/my-community-list/export?format=json',
+      title: 'Export Custom Banlist',
       category: 'Custom Banlists',
       requiresAuth: true,
-      description: 'Append a new Discord Snowflake ID or VRChat User ID to your custom blacklist.',
+      description: 'Export all entries of a custom banlist as JSON (default) or CSV. Requires any key tier (read, read/write, or admin).',
       params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Developer API Key' },
-        { name: 'listId', type: 'string', location: 'path', required: true, description: 'Target Banlist ID' },
-        { name: 'type', type: 'string', location: 'body', required: true, description: '"discord" or "vrchat"' },
-        { name: 'targetId', type: 'string', location: 'body', required: true, description: 'Discord snowflake or VRC user ID' },
-        { name: 'reason', type: 'string', location: 'body', required: true, description: 'Entry violation reason' }
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
+        { name: 'listId', type: 'string', location: 'path', required: true, description: 'Banlist ObjectId or exact name' },
+        { name: 'format', type: 'string', location: 'query', required: false, description: 'json (default) or csv' }
       ],
-      sampleBody: {
-        type: "vrchat",
-        targetId: "usr_abc12345-6789-0000",
-        reason: "Attempted crash exploits in club world"
-      },
+      responseSchema: `[
+  {
+    "type": "discord",
+    "id": "888777666555444333",
+    "reason": "Known scammer",
+    "addedAt": "2026-01-15T08:30:00Z"
+  }
+]`
+    },
+    {
+      id: 'post-banlist-entry',
+      method: 'POST',
+      path: '/api/v2/banlists/:listId/entries',
+      defaultSamplePath: '/api/v2/banlists/my-community-list/entries',
+      title: 'Add Banlist Entry',
+      category: 'Custom Banlists',
+      requiresAuth: true,
+      description: 'Add a subject to a custom banlist. Enforcement across linked guilds/VRChat groups is queued in the background. Requires an admin key — issued directly by staff.',
+      params: [
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
+        { name: 'listId', type: 'string', location: 'path', required: true, description: 'Banlist ObjectId or exact name' },
+        { name: 'type', type: 'string', location: 'body', required: true, description: 'discord or vrchat' },
+        { name: 'targetId', type: 'string', location: 'body', required: true, description: 'Discord Snowflake or VRChat User ID' },
+        { name: 'reason', type: 'string', location: 'body', required: false, description: 'Reason for blacklisting' }
+      ],
+      sampleBody: { type: "discord", targetId: "888777666555444333", reason: "Scam links distribution" },
       responseSchema: `{
   "success": true,
-  "entryId": "ent_998124",
-  "listId": "bl_custom_vrchat_raiders",
-  "message": "Target added to custom banlist."
+  "entryId": "67a1b2c3d4e5f6a7b8c9d0e2",
+  "listId": "67a1b2c3d4e5f6a7b8c9d0e1",
+  "enforcementQueued": true
 }`
     },
     {
       id: 'delete-banlist-entry',
       method: 'DELETE',
-      path: '/api/v1/banlists/:listId/entries/:targetId',
-      defaultSamplePath: '/api/v1/banlists/bl_custom_vrchat_raiders/entries/usr_abc12345-6789-0000',
-      title: 'Remove Entry from Custom Banlist',
+      path: '/api/v2/banlists/:listId/entries/:targetId',
+      defaultSamplePath: '/api/v2/banlists/my-community-list/entries/888777666555444333',
+      title: 'Remove Banlist Entry',
       category: 'Custom Banlists',
       requiresAuth: true,
-      description: 'Delete a previously blacklisted entity from the custom banlist.',
+      description: 'Remove a subject from a custom banlist. Unban enforcement is queued in the background. Requires an admin key — issued directly by staff.',
       params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Developer API Key' },
-        { name: 'listId', type: 'string', location: 'path', required: true, description: 'Target Banlist ID' },
-        { name: 'targetId', type: 'string', location: 'path', required: true, description: 'ID to remove' }
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
+        { name: 'listId', type: 'string', location: 'path', required: true, description: 'Banlist ObjectId or exact name' },
+        { name: 'targetId', type: 'string', location: 'path', required: true, description: 'Entry ID or target ID to remove' }
       ],
       responseSchema: `{
   "success": true,
   "deleted": true,
-  "targetId": "usr_abc12345-6789-0000"
+  "targetId": "888777666555444333",
+  "enforcementQueued": true
 }`
     },
-    {
-      id: 'get-banlist-export',
-      method: 'GET',
-      path: '/api/v1/banlists/:listId/export',
-      defaultSamplePath: '/api/v1/banlists/bl_custom_vrchat_raiders/export?format=json',
-      title: 'Export Banlist (JSON / CSV)',
-      category: 'Custom Banlists',
-      requiresAuth: true,
-      description: 'Download full banlist in standard JSON or CSV format for direct firewall / server bot ingestion.',
-      params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Developer API Key' },
-        { name: 'listId', type: 'string', location: 'path', required: true, description: 'Target Banlist ID' },
-        { name: 'format', type: 'string', location: 'query', required: false, description: '"json" or "csv" (default: json)' }
-      ],
-      responseSchema: `[
-  { "type": "discord", "id": "111222333444555666", "reason": "Server nuke attempt" },
-  { "type": "vrchat", "id": "usr_77889900-1122", "reason": "Hate speech avatar" }
-]`
-    },
-
-    // 6. Guild Node Management
+    // --- Guild Node Management ---
     {
       id: 'get-guild-settings',
       method: 'GET',
-      path: '/api/v1/guilds/:guildId/settings',
-      defaultSamplePath: '/api/v1/guilds/998877665544332211/settings',
-      title: 'Retrieve Guild Security Settings',
+      path: '/api/v2/guilds/:guildId/settings',
+      defaultSamplePath: '/api/v2/guilds/998877665544332211/settings',
+      title: 'Fetch Guild Node Settings',
       category: 'Guild Node Management',
       requiresAuth: true,
-      description: 'Fetch security automation rules, channel routing, and VRChat bot binding for a registered Discord server node.',
+      description: 'Retrieve the enforcement configuration of a connected guild node. Requires any key tier (read, read/write, or admin).',
       params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Server Admin API Key' },
-        { name: 'guildId', type: 'string', location: 'path', required: true, description: '18-digit Discord Guild ID' }
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
+        { name: 'guildId', type: 'string', location: 'path', required: true, description: 'Discord Guild ID' }
       ],
       responseSchema: `{
   "guildId": "998877665544332211",
-  "name": "Aegis Community Hub",
+  "name": "Example Community",
   "settings": {
     "autoBanEnabled": true,
     "autoUnbanDiscordEnabled": true,
-    "vrchatBotEnabled": true,
-    "vrchatGroupId": "grp_8819230-11bb",
-    "vrchatAutoBanEnabled": true,
-    "autoUnbanVRChatEnabled": true,
+    "vrchatBotEnabled": false,
+    "vrchatGroupId": "",
     "staffChannelId": "112233445566778899",
-    "logChannelId": "998877665544332211",
-    "staffRoleId": "998811223344556677",
-    "banlistSelectionMode": "both",
-    "customBanlistId": "65e219fb0a91cb",
-    "autoBanThreshold": -10,
-    "warningThreshold": 3,
-    "tempBanDuration": 7,
-    "verificationEnabled": true,
-    "verificationRoleId": "887766554433221100",
-    "ageRoleEnabled": false,
-    "ageRoleId": ""
+    "logChannelId": "112233445566778899"
   }
 }`
     },
     {
       id: 'put-guild-settings',
       method: 'PUT',
-      path: '/api/v1/guilds/:guildId/settings',
-      defaultSamplePath: '/api/v1/guilds/998877665544332211/settings',
-      title: 'Update Guild Security Config',
+      path: '/api/v2/guilds/:guildId/settings',
+      defaultSamplePath: '/api/v2/guilds/998877665544332211/settings',
+      title: 'Update Guild Node Settings',
       category: 'Guild Node Management',
       requiresAuth: true,
-      description: 'Modify automated defense flags, thresholds, or linked VRChat group settings for a Discord guild.',
+      description: 'Update enforcement configuration for a guild node. Only allowlisted settings keys are accepted; unknown keys are ignored. Requires an admin key — issued directly by staff.',
       params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Server Admin API Key' },
-        { name: 'guildId', type: 'string', location: 'path', required: true, description: '18-digit Discord Guild ID' },
-        { name: 'name', type: 'string', location: 'body', required: false, description: 'Friendly server / guild node name' },
-        { name: 'autoBanEnabled', type: 'boolean', location: 'body', required: false, description: 'Enable/disable auto-ban on global threat trigger' },
-        { name: 'autoUnbanDiscordEnabled', type: 'boolean', location: 'body', required: false, description: 'Enable auto-unban on Discord when bans are lifted globally' },
-        { name: 'vrchatBotEnabled', type: 'boolean', location: 'body', required: false, description: 'Enable/disable linked VRChat group bans' },
-        { name: 'vrchatGroupId', type: 'string', location: 'body', required: false, description: 'Target VRChat group ID to protect (e.g. grp_8819230-11bb)' },
-        { name: 'vrchatAutoBanEnabled', type: 'boolean', location: 'body', required: false, description: 'Automatically execute VRChat group ban on detection' },
-        { name: 'autoUnbanVRChatEnabled', type: 'boolean', location: 'body', required: false, description: 'Enable auto-unban on VRChat when global ban is lifted' },
-        { name: 'logChannelId', type: 'string', location: 'body', required: false, description: 'Discord Channel ID for real-time audit logging' },
-        { name: 'staffChannelId', type: 'string', location: 'body', required: false, description: 'Discord Channel ID for staff moderation alerts' },
-        { name: 'staffRoleId', type: 'string', location: 'body', required: false, description: 'Discord Role ID granted staff privileges' },
-        { name: 'customBanlistId', type: 'string', location: 'body', required: false, description: 'Subscribed Custom Banlist ID for server-specific rules' },
-        { name: 'banlistSelectionMode', type: 'string', location: 'body', required: false, description: 'Enforcement mode: "both", "global", or "custom"' },
-        { name: 'autoBanThreshold', type: 'number', location: 'body', required: false, description: 'Reputation score threshold below which auto-ban triggers' },
-        { name: 'warningThreshold', type: 'number', location: 'body', required: false, description: 'Incident warning count before automated action' },
-        { name: 'tempBanDuration', type: 'number', location: 'body', required: false, description: 'Temporary ban duration in days (default: 7)' },
-        { name: 'verificationEnabled', type: 'boolean', location: 'body', required: false, description: 'Enable automated age & identity verification gate' },
-        { name: 'verificationRoleId', type: 'string', location: 'body', required: false, description: 'Discord Role ID granted upon successful verification' },
-        { name: 'ageRoleEnabled', type: 'boolean', location: 'body', required: false, description: 'Enable 18+ adult age gate role assignment' },
-        { name: 'ageRoleId', type: 'string', location: 'body', required: false, description: 'Discord Role ID granted to age-verified 18+ members' }
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
+        { name: 'guildId', type: 'string', location: 'path', required: true, description: 'Discord Guild ID' },
+        { name: 'settings', type: 'object', location: 'body', required: true, description: 'Settings object (autoBanEnabled, logChannelId, vrchatGroupId, ...)' }
       ],
-      sampleBody: {
-        autoBanEnabled: true,
-        autoUnbanDiscordEnabled: true,
-        vrchatBotEnabled: true,
-        vrchatGroupId: "grp_8819230-11bb",
-        vrchatAutoBanEnabled: true,
-        autoUnbanVRChatEnabled: true,
-        logChannelId: "998877665544332211",
-        staffChannelId: "112233445566778899",
-        staffRoleId: "998811223344556677",
-        banlistSelectionMode: "both",
-        verificationEnabled: true
-      },
+      sampleBody: { settings: { autoBanEnabled: true, logChannelId: "112233445566778899" } },
       responseSchema: `{
   "success": true,
   "guildId": "998877665544332211",
-  "name": "Aegis Community Hub",
-  "message": "Guild node configuration updated successfully.",
+  "name": "Example Community",
   "settings": {
     "autoBanEnabled": true,
-    "autoUnbanDiscordEnabled": true,
-    "vrchatBotEnabled": true,
-    "vrchatGroupId": "grp_8819230-11bb",
-    "vrchatAutoBanEnabled": true,
-    "autoUnbanVRChatEnabled": true,
-    "logChannelId": "998877665544332211",
-    "staffChannelId": "112233445566778899",
-    "staffRoleId": "998811223344556677",
-    "banlistSelectionMode": "both",
-    "verificationEnabled": true
+    "logChannelId": "112233445566778899"
   }
 }`
     },
     {
       id: 'post-guild-sync-bans',
       method: 'POST',
-      path: '/api/v1/guilds/:guildId/sync-bans',
-      defaultSamplePath: '/api/v1/guilds/998877665544332211/sync-bans',
-      title: 'Trigger Instant Cross-Guild Ban Sync',
+      path: '/api/v2/guilds/:guildId/sync-bans',
+      defaultSamplePath: '/api/v2/guilds/998877665544332211/sync-bans',
+      title: 'Trigger Guild Ban Sync',
       category: 'Guild Node Management',
       requiresAuth: true,
-      description: 'Forces an immediate audit scan of all current members in the guild against the BeSafe Network global blacklist.',
+      description: 'Re-enforce every globally banned subject into this guild. Runs in the background; the response returns immediately with the number of targets. Requires an admin key — issued directly by staff.',
       params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Server Admin API Key' },
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
         { name: 'guildId', type: 'string', location: 'path', required: true, description: 'Discord Guild ID' }
       ],
       responseSchema: `{
   "success": true,
   "guildId": "998877665544332211",
-  "scannedMembers": 1420,
-  "enforcedBans": 2,
+  "syncQueued": true,
+  "targetsEnforced": 342,
   "syncedAt": "2026-03-02T12:44:10Z"
+}`
+    },
+    // --- Key application (no key required) ---
+    {
+      id: 'post-apply-api-key',
+      method: 'POST',
+      path: '/api/v2/keys/apply',
+      defaultSamplePath: '/api/v2/keys/apply',
+      title: 'Apply for API Key',
+      category: 'Reports & Appeals',
+      requiresAuth: false,
+      description: 'Apply for a Developer API key. Choose tier read (safety intelligence only) or write (full enforcement). Applications are reviewed by staff; approved keys are delivered by email.',
+      params: [
+        { name: 'projectName', type: 'string', location: 'body', required: true, description: 'Your project or bot name' },
+        { name: 'contactEmail', type: 'string', location: 'body', required: true, description: 'Developer contact email' },
+        { name: 'intendedUse', type: 'string', location: 'body', required: true, description: 'Intended use case description' },
+        { name: 'tier', type: 'string', location: 'body', required: true, description: 'read or write' },
+        { name: 'ownerDiscordId', type: 'string', location: 'body', required: false, description: 'Your Discord user ID' },
+        { name: 'serverCount', type: 'number', location: 'body', required: false, description: 'Approximate server count' }
+      ],
+      sampleBody: { projectName: "Guardian Bot", contactEmail: "dev@example.com", intendedUse: "Auto-moderation join gates", tier: "read", serverCount: 40 },
+      responseSchema: `{
+  "success": true,
+  "requestId": "67a1b2c3d4e5f6a7b8c9d0e1",
+  "status": "pending",
+  "tier": "read",
+  "message": "Application submitted for administrative review."
 }`
     }
   ];
+
 
   // Filtering
   const filteredEndpoints = endpoints.filter(ep => {
@@ -1031,6 +861,108 @@ func main() {
         </div>
       </div>
 
+      {/* Official SDKs */}
+      <div className="space-y-4">
+        <div className="flex items-center gap-3">
+          <Package className="w-6 h-6 text-red-600" />
+          <h2 className="text-2xl font-black tracking-tighter uppercase font-mono">Official SDKs</h2>
+        </div>
+        <p className="font-mono text-sm opacity-70 max-w-3xl">
+          Skip the raw HTTP — our maintained client libraries cover every v2 endpoint with typed responses,
+          automatic error handling, and the correct scope requirements baked in.
+        </p>
+        <div className="grid md:grid-cols-2 gap-6">
+          {/* besafe.js */}
+          <div className="bg-white dark:bg-[#1A1A1A] border-2 border-[#141414] dark:border-[#3F3F46] shadow-[-4px_4px_0px_0px_rgba(20,20,20,1)] overflow-hidden">
+            <div className="p-5 border-b-2 border-[#141414] dark:border-[#3F3F46] flex items-center justify-between">
+              <div>
+                <p className="font-mono font-black text-lg">besafe.js</p>
+                <p className="font-mono text-[10px] text-zinc-500 uppercase">Node.js / TypeScript — npm</p>
+              </div>
+              <div className="flex gap-2">
+                <a href="https://www.npmjs.com/package/besafe.js" target="_blank" rel="noopener noreferrer"
+                  className="px-2.5 py-1 bg-red-600 text-white font-mono text-[10px] font-bold uppercase hover:bg-red-700 transition-colors flex items-center gap-1">
+                  npm <ExternalLink className="w-3 h-3" />
+                </a>
+                <a href="https://github.com/Besafe-Network/BeSafe.js" target="_blank" rel="noopener noreferrer"
+                  className="px-2.5 py-1 bg-zinc-800 text-white font-mono text-[10px] font-bold uppercase hover:bg-zinc-700 transition-colors flex items-center gap-1">
+                  GitHub <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            </div>
+            <div className="p-5 space-y-4">
+              <button
+                type="button"
+                onClick={() => handleCopy('npm install besafe.js', 'sdk-js-install')}
+                className="w-full flex items-center justify-between px-3 py-2 bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 font-mono text-xs hover:border-red-500 transition-colors group cursor-pointer"
+              >
+                <span><span className="text-zinc-400 select-none">$ </span>npm install besafe.js</span>
+                {copiedId === 'sdk-js-install' ? <Check className="w-3.5 h-3.5 text-green-500" /> : <Copy className="w-3.5 h-3.5 text-zinc-400 group-hover:text-red-500" />}
+              </button>
+              <pre className="p-3 bg-[#141414] text-zinc-300 font-mono text-[11px] leading-relaxed overflow-x-auto">{`import { BeSafeClient } from 'besafe.js';
+
+const client = new BeSafeClient({
+  apiKey: 'bs_your_key_here'
+});
+
+// Join-gate threat check
+const check = await client.users.check('123456789012345678');
+if (check.isThreat) {
+  console.log(\`Threat: \${check.threatLevel} (\${check.trustIndex})\`);
+}`}</pre>
+              <p className="font-mono text-[10px] text-zinc-500 leading-relaxed">
+                Namespaced methods for all 19 endpoints: users, bans, reports, appeals, verifications,
+                watchlist, banlists, guilds, keys — plus typed errors and full .d.ts IntelliSense.
+              </p>
+            </div>
+          </div>
+
+          {/* besafe.py */}
+          <div className="bg-white dark:bg-[#1A1A1A] border-2 border-[#141414] dark:border-[#3F3F46] shadow-[-4px_4px_0px_0px_rgba(20,20,20,1)] overflow-hidden">
+            <div className="p-5 border-b-2 border-[#141414] dark:border-[#3F3F46] flex items-center justify-between">
+              <div>
+                <p className="font-mono font-black text-lg">besafe.py</p>
+                <p className="font-mono text-[10px] text-zinc-500 uppercase">Python 3.9+ — PyPI, sync + async</p>
+              </div>
+              <div className="flex gap-2">
+                <a href="https://pypi.org/project/besafe.py/" target="_blank" rel="noopener noreferrer"
+                  className="px-2.5 py-1 bg-blue-600 text-white font-mono text-[10px] font-bold uppercase hover:bg-blue-700 transition-colors flex items-center gap-1">
+                  PyPI <ExternalLink className="w-3 h-3" />
+                </a>
+                <a href="https://github.com/Besafe-Network/BeSafe.py" target="_blank" rel="noopener noreferrer"
+                  className="px-2.5 py-1 bg-zinc-800 text-white font-mono text-[10px] font-bold uppercase hover:bg-zinc-700 transition-colors flex items-center gap-1">
+                  GitHub <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            </div>
+            <div className="p-5 space-y-4">
+              <button
+                type="button"
+                onClick={() => handleCopy('pip install besafe.py', 'sdk-py-install')}
+                className="w-full flex items-center justify-between px-3 py-2 bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 font-mono text-xs hover:border-blue-500 transition-colors group cursor-pointer"
+              >
+                <span><span className="text-zinc-400 select-none">$ </span>pip install besafe.py</span>
+                {copiedId === 'sdk-py-install' ? <Check className="w-3.5 h-3.5 text-green-500" /> : <Copy className="w-3.5 h-3.5 text-zinc-400 group-hover:text-blue-500" />}
+              </button>
+              <pre className="p-3 bg-[#141414] text-zinc-300 font-mono text-[11px] leading-relaxed overflow-x-auto">{`import besafe
+
+client = besafe.Client(api_key="bs_your_key_here")
+
+# Join-gate threat check
+check = client.users.check("123456789012345678")
+if check["isThreat"]:
+    print(f"Threat: {check['threatLevel']}")
+
+# discord.py bots: use besafe.AsyncClient`}</pre>
+              <p className="font-mono text-[10px] text-zinc-500 leading-relaxed">
+                Sync and asyncio clients with identical coverage — use AsyncClient inside discord.py so
+                join-gate checks never block your event loop. Snake_case in, typed responses out.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* Quick Stats / Overview Strip */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-[#1A1A1A] p-5 border-2 border-[#141414] dark:border-[#3F3F46] shadow-[-4px_4px_0px_0px_rgba(20,20,20,1)]">
@@ -1040,7 +972,7 @@ func main() {
         </div>
         <button 
           type="button"
-          onClick={() => handleCopy(`${baseUrl}/api/v1`, 'base-url-card')}
+          onClick={() => handleCopy(`${baseUrl}/api/v2`, 'base-url-card')}
           title="Click to copy Base API URL"
           className="text-left w-full bg-white dark:bg-[#1A1A1A] p-5 border-2 border-[#141414] dark:border-[#3F3F46] shadow-[-4px_4px_0px_0px_rgba(20,20,20,1)] hover:border-red-600 dark:hover:border-red-500 hover:shadow-[-6px_6px_0px_0px_rgba(220,38,38,0.8)] transition-all cursor-pointer group"
         >
@@ -1055,7 +987,7 @@ func main() {
             </span>
           </div>
           <p className="font-mono font-bold text-xs truncate mt-1 text-red-600 dark:text-red-400">
-            {baseUrl}/api/v1
+            {baseUrl}/api/v2
           </p>
           <p className="font-mono text-[10px] text-zinc-400 mt-1 flex items-center justify-between">
             <span>HTTPS RESTful JSON</span>
@@ -1085,11 +1017,11 @@ func main() {
             </div>
             <div>
               <h3 className="font-mono font-bold text-base uppercase">Authentication & Headers</h3>
-              <p className="font-mono text-xs text-zinc-500">Required on all /api/v1/* endpoints (except Geo)</p>
+              <p className="font-mono text-xs text-zinc-500">Required on all /api/v2/* endpoints</p>
             </div>
           </div>
           <p className="font-mono text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed">
-            All <code className="bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5">/api/v1/*</code> developer endpoints require a valid Developer API key passed via the <code className="bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5">x-api-key</code> header. Only the Geo Compliance endpoints (<code className="bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5">/api/geo</code> and <code className="bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5">/api/v1/geo</code>) are open without an API key:
+            All <code className="bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5">/api/v2/*</code> developer endpoints require a valid Developer API key passed via the <code className="bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5">x-api-key</code> header. Keys are issued in three scopes: <strong>read</strong> (safety intelligence only), <strong>write</strong> (adds community contributions — filing reports, appeals, and reputation adjustments), and <strong>admin</strong> (full enforcement — global bans/unbans, verification submissions, guild and banlist management; issued directly by BeSafe staff, not through the public application). Only the Geo Compliance endpoints (<code className="bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5">/api/geo</code>) are open without an API key:
           </p>
           <div className="bg-zinc-900 text-zinc-200 p-3 font-mono text-xs rounded border border-zinc-800 flex justify-between items-center">
             <code>x-api-key: your_issued_developer_api_key</code>
@@ -1129,7 +1061,7 @@ func main() {
               <span className="font-bold">60 req / min per IP</span>
             </div>
             <div className="flex justify-between py-1 border-b border-zinc-100 dark:border-zinc-800">
-              <span>Partner Bot API Key:</span>
+              <span>Any API Key (read / write / admin):</span>
               <span className="font-bold text-emerald-600 dark:text-emerald-400">UNLIMITED (No Rate Limit)</span>
             </div>
             <div className="flex justify-between py-1 border-b border-zinc-100 dark:border-zinc-800">

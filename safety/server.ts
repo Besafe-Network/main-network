@@ -83,6 +83,7 @@ import { createDashboardDiscordRuntime } from './services/discord-bot/dashboard-
 import { findUserByQuery } from './services/web-dashboard/user-lookup';
 import { serviceClient } from './services/web-dashboard/service-client';
 import { startDashboardHttpServer } from './services/web-dashboard/http-server';
+import { initEnforcementQueue, enqueueEnforcement, startEnforcementProcessor } from './services/web-dashboard/enforcement-queue';
 
 if (ffmpegPath) {
   process.env.FFMPEG_PATH = ffmpegPath;
@@ -274,7 +275,7 @@ async function startServer() {
       unbanReason
     };
 
-    await enforceGlobalUnban(userId, unbanReason);
+    await enqueueEnforcement('discord-unban', { userId, unbanReason }, userId);
 
     user.isBanned = false;
     user.banReason = undefined;
@@ -539,33 +540,30 @@ async function startServer() {
     caseDoc.updatedAt = new Date();
     await caseDoc.save();
 
-    // Enforce bans on all Discord accounts directly across connected servers
+    // Queue cross-platform enforcement in the background so the request returns
+    // immediately after the fast database writes (DMs + per-guild/per-group bans
+    // are slow and processed by the enforcement queue).
     for (const disc of processedDiscord) {
       if (disc.discordId && isValidDiscordSnowflake(disc.discordId)) {
-        try {
-          await sendTransparentBanNotificationDM({
-            userId: disc.discordId,
-            reason: caseDoc.reason,
+        await enqueueEnforcement('discord-ban', {
+          userId: disc.discordId,
+          reason: `Ban Case #${caseDoc.caseNumber}: ${caseDoc.reason}`,
+          dm: {
             caseNumber: caseDoc.caseNumber,
+            reason: caseDoc.reason,
             severity: caseDoc.severity,
             evidenceLinks: caseDoc.evidenceLinks || []
-          });
-          // Cross-server ban on Discord
-          await enforceGlobalBan(disc.discordId, `Ban Case #${caseDoc.caseNumber}: ${caseDoc.reason}`);
-        } catch (err) {
-          console.error(`[Create/Update Ban Case] Skipped failed Discord ban for ${disc.discordId}:`, err);
-        }
+          }
+        }, disc.discordId);
       }
     }
 
-    // Enforce bans on all VRChat accounts directly in connected VRChat groups
     for (const vrc of processedVRC) {
       if (vrc.vrchatUserId && isValidVRChatUserId(vrc.vrchatUserId)) {
-        try {
-          await serviceClient.banVRChatUser(vrc.vrchatUserId, `Ban Case #${caseDoc.caseNumber}: ${caseDoc.reason}`);
-        } catch (err) {
-          console.error(`[Create/Update Ban Case] Skipped failed VRChat ban for ${vrc.vrchatUserId}:`, err);
-        }
+        await enqueueEnforcement('vrchat-ban', {
+          vrchatUserId: vrc.vrchatUserId,
+          reason: `Ban Case #${caseDoc.caseNumber}: ${caseDoc.reason}`
+        }, vrc.vrchatUserId);
       }
     }
 
@@ -601,11 +599,11 @@ async function startServer() {
       }
     }
 
-    // 2. Unban all associated VRChat accounts across groups
+    // 2. Unban all associated VRChat accounts across groups (queued)
     if (Array.isArray(caseDoc.vrchatAccounts)) {
       for (const vrc of caseDoc.vrchatAccounts) {
         if (vrc.vrchatUserId) {
-          await serviceClient.unbanVRChatUser(vrc.vrchatUserId);
+          await enqueueEnforcement('vrchat-unban', { vrchatUserId: vrc.vrchatUserId }, vrc.vrchatUserId);
         }
       }
     }
@@ -661,14 +659,16 @@ async function startServer() {
         user.banCaseId = caseDoc._id.toString();
         user.updatedAt = new Date();
         await user.save();
-        await sendTransparentBanNotificationDM({
+        await enqueueEnforcement('discord-ban', {
           userId: disc.discordId,
           reason: caseDoc.reason,
-          caseNumber: caseDoc.caseNumber,
-          severity: caseDoc.severity,
-          evidenceLinks: caseDoc.evidenceLinks || []
-        });
-        await enforceGlobalBan(disc.discordId, caseDoc.reason);
+          dm: {
+            caseNumber: caseDoc.caseNumber,
+            reason: caseDoc.reason,
+            severity: caseDoc.severity,
+            evidenceLinks: caseDoc.evidenceLinks || []
+          }
+        }, disc.discordId);
       }
     }
 
@@ -686,7 +686,7 @@ async function startServer() {
           user.updatedAt = new Date();
           await user.save();
         }
-        await serviceClient.banVRChatUser(vrc.vrchatUserId, caseDoc.reason);
+        await enqueueEnforcement('vrchat-ban', { vrchatUserId: vrc.vrchatUserId, reason: caseDoc.reason }, vrc.vrchatUserId);
       }
     }
 
@@ -747,14 +747,16 @@ async function startServer() {
           user.bannedAt = new Date();
           user.banCaseId = caseDoc._id.toString();
           user.updatedAt = new Date();
-          await sendTransparentBanNotificationDM({
+          await enqueueEnforcement('discord-ban', {
             userId: rawId,
             reason: caseDoc.reason,
-            caseNumber: caseDoc.caseNumber,
-            severity: caseDoc.severity,
-            evidenceLinks: caseDoc.evidenceLinks || []
-          });
-          await enforceGlobalBan(rawId, caseDoc.reason);
+            dm: {
+              caseNumber: caseDoc.caseNumber,
+              reason: caseDoc.reason,
+              severity: caseDoc.severity,
+              evidenceLinks: caseDoc.evidenceLinks || []
+            }
+          }, rawId);
           await user.save();
         }
       }
@@ -789,7 +791,7 @@ async function startServer() {
             user.updatedAt = new Date();
             await user.save();
           }
-          await serviceClient.banVRChatUser(vId, caseDoc.reason);
+          await enqueueEnforcement('vrchat-ban', { vrchatUserId: vId, reason: caseDoc.reason }, vId);
           void serviceClient.triggerVRChatScan();
         }
       }
@@ -833,7 +835,7 @@ async function startServer() {
       const vId = extractVRChatUserId(rawId);
       (caseDoc as any).vrchatAccounts = (caseDoc.vrchatAccounts || []).filter((a: any) => a.vrchatUserId !== vId && a.vrchatUserId !== rawId);
       if (caseDoc.status === 'active') {
-        await serviceClient.unbanVRChatUser(vId);
+        await enqueueEnforcement('vrchat-unban', { vrchatUserId: vId }, vId);
         const user = await User.findOne({ $or: [{ id: vId }, { vrchatUserId: vId }] });
         if (user && user.isBanned) {
           user.isBanned = false;
@@ -1539,6 +1541,56 @@ async function startServer() {
     return { prunedCount: prunedGuilds.length, prunedGuilds };
   }
 
+  // --- Async ban enforcement queue ---
+  // Slow cross-platform enforcement (Discord DMs, per-guild ban fan-out, VRChat
+  // group bans) runs in the background so API responses return after the fast
+  // database writes. Jobs are persisted in MongoDB and claimed atomically, so
+  // multiple dashboard replicas can process them safely.
+  async function executeEnforcementJob(type: string, payload: any): Promise<void> {
+    if (type === 'discord-ban') {
+      const { userId, reason, dm } = payload || {};
+      if (dm && dm.caseNumber) {
+        await sendTransparentBanNotificationDM({
+          userId,
+          reason: dm.reason || reason,
+          caseNumber: dm.caseNumber,
+          severity: dm.severity,
+          evidenceLinks: dm.evidenceLinks || []
+        }).catch((err: any) => console.warn(`[EnforcementQueue] DM to ${userId} failed (non-fatal):`, err?.message || err));
+      }
+      await enforceGlobalBan(userId, reason);
+      return;
+    }
+    if (type === 'discord-unban') {
+      await enforceGlobalUnban(payload?.userId, payload?.unbanReason || 'Global Ban Removed');
+      return;
+    }
+    if (type === 'vrchat-ban') {
+      const result = await serviceClient.banVRChatUserWithDetails(payload?.vrchatUserId, payload?.reason || 'Global Ban');
+      if (!result.success) throw new Error(`VRChat ban failed or no connected VRChat worker for ${payload?.vrchatUserId}`);
+      return;
+    }
+    if (type === 'vrchat-unban') {
+      const ok = await serviceClient.unbanVRChatUser(payload?.vrchatUserId);
+      if (!ok) throw new Error(`VRChat unban failed or no connected VRChat worker for ${payload?.vrchatUserId}`);
+      return;
+    }
+    if (type === 'custom-ban') {
+      await enforceCustomBanlistEntry(payload?.entry, payload?.listId, payload?.listName);
+      return;
+    }
+    if (type === 'custom-unban') {
+      await unbanCustomBanlistEntry(payload?.entry, payload?.listId, payload?.listName);
+      return;
+    }
+    throw new Error(`Unknown enforcement job type: ${type}`);
+  }
+
+  initEnforcementQueue(executeEnforcementJob);
+  if (serviceName === 'web-dashboard' || serviceName === 'dashboard') {
+    startEnforcementProcessor();
+  }
+
   const routeContext = {
     Admin,
     ApiBot,
@@ -1584,6 +1636,7 @@ async function startServer() {
     pruneStaleDiscordGuilds,
     enforceGlobalBan,
     enforceGlobalUnban,
+    enqueueEnforcement,
     enforceCustomBanlistEntry,
     unbanCustomBanlistEntry,
     sendTransparentBanNotificationDM,
