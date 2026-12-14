@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-const FALLBACK_VERSION = 'v1.0.4-stable';
+const FALLBACK_VERSION = 'unknown';
 
 export function useVersion() {
   const [version, setVersion] = useState(FALLBACK_VERSION);
