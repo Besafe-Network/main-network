@@ -597,12 +597,19 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
           details: `Approved API key for ${request.botName} (${request.developerEmail})`
         }).save();
         
-        const emailData = EmailTemplates.getApiKeyApprovedEmail(
-          request.botName, 
-          key, 
-          process.env.APP_URL || 'http://localhost:3000'
-        );
-        await sendMail(request.developerEmail, emailData.subject, emailData.text, emailData.html);
+        // The key and status are already persisted — a mail transport failure
+        // must not fail the action or the admin sees a spurious error for an
+        // approval that actually went through.
+        try {
+          const emailData = EmailTemplates.getApiKeyApprovedEmail(
+            request.botName,
+            key,
+            process.env.APP_URL || 'http://localhost:3000'
+          );
+          await sendMail(request.developerEmail, emailData.subject, emailData.text, emailData.html);
+        } catch (mailErr) {
+          console.error('Failed to send API key approval email:', mailErr);
+        }
       }
 
       res.json({ success: true });

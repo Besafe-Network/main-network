@@ -469,7 +469,8 @@ export const verificationRequestSchema = new mongoose.Schema({
 export const enterpriseEndpointSchema = new mongoose.Schema({
   name: { type: String, required: true },
   // Plaintext keys are never stored for new endpoints — see apiKeySchema.
-  apiKey: { type: String, unique: true, sparse: true },
+  // No index/uniqueness here either — see apiKeySchema comment above.
+  apiKey: { type: String },
   keyHash: { type: String, unique: true, sparse: true, index: true },
   keyPrefix: String,
   webhookUrl: { type: String, required: true },
@@ -517,9 +518,12 @@ export const apiKeyRequestSchema = new mongoose.Schema({
 export const apiKeySchema = new mongoose.Schema({
   // Plaintext keys are never stored for new entries — only a SHA-256 hash and
   // a display prefix. `key` remains as a legacy field for pre-hashing entries
-  // and is migrated away on first use. Sparse unique indexes allow multiple
-  // documents to lack these fields.
-  key: { type: String, unique: true, sparse: true },
+  // and is migrated away on first use. It must carry NO index or uniqueness
+  // constraint: databases created before hashing was introduced already have a
+  // non-sparse unique index on this field, which rejects every hash-only insert
+  // with a duplicate-key error on null — and mongoose never drops existing
+  // indexes automatically. The legacy index is dropped at startup instead.
+  key: { type: String },
   keyHash: { type: String, unique: true, sparse: true, index: true },
   keyPrefix: String,
   botName: { type: String, required: true },

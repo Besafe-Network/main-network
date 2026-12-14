@@ -2116,6 +2116,7 @@ export default function Dashboard() {
 
   const handleActionApiKeyRequest = async (id: string, status: 'approved' | 'rejected') => {
     const token = localStorage.getItem('gg_token');
+    setError('');
     try {
       const res = await fetch(`/api/admin/api-key-requests/${id}/action`, {
         method: 'POST',
@@ -2126,9 +2127,16 @@ export default function Dashboard() {
         body: JSON.stringify({ status })
       });
       if (res.ok) {
+        setSuccessMessage(`Key request ${status}.`);
+        setTimeout(() => setSuccessMessage(''), 3000);
         fetchDashboardData(token!, role);
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || `Failed to ${status === 'approved' ? 'approve' : 'reject'} key request (${res.status}).`);
       }
-    } catch (err) {}
+    } catch (err) {
+      setError('Connection error while updating key request.');
+    }
   };
 
   const handleManualBan = async (e: React.FormEvent) => {
