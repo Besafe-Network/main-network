@@ -1,5 +1,7 @@
 import express from 'express';
 import { escapeRegex, toHttpUrlOrEmpty } from '../../shared/models';
+import { generateCodeFromAlphabet, hashSecret } from '../../shared/crypto-utils';
+import { getJwtSecret } from '../../shared/jwt-secret';
 import { serviceClient } from '../service-client';
 import path from 'path';
 import fs from 'fs';
@@ -112,6 +114,44 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     return null;
   };
 
+  // Keys are stored as SHA-256 hashes. Look up by hash; if a legacy plaintext
+  // key matches, migrate it to hashed storage on the spot.
+  const migrateLegacyKeyDoc = (doc: any, candidate: string, field: 'key' | 'apiKey') => {
+    doc.keyHash = hashSecret(candidate);
+    doc.keyPrefix = candidate.slice(0, 12);
+    doc[field] = undefined;
+    return doc.save().catch(() => null);
+  };
+
+  const findApiKeyBySecret = async (candidate: string) => {
+    let doc = await ApiKey.findOne({ keyHash: hashSecret(candidate) });
+    if (doc) return doc;
+    doc = await ApiKey.findOne({ key: candidate });
+    if (doc) await migrateLegacyKeyDoc(doc, candidate, 'key');
+    return doc;
+  };
+
+  const findEndpointBySecret = async (candidate: string) => {
+    let doc = await EnterpriseEndpoint.findOne({ keyHash: hashSecret(candidate) });
+    if (doc) return doc;
+    doc = await EnterpriseEndpoint.findOne({ apiKey: candidate });
+    if (doc) await migrateLegacyKeyDoc(doc, candidate, 'apiKey');
+    return doc;
+  };
+
+  // Strip secret material from key/endpoint documents before sending them to clients.
+  const maskKeyDoc = (doc: any) => {
+    const obj = typeof doc?.toObject === 'function' ? doc.toObject() : { ...(doc || {}) };
+    const prefix = obj.keyPrefix
+      || (typeof obj.key === 'string' ? obj.key.slice(0, 12) : '')
+      || (typeof obj.apiKey === 'string' ? obj.apiKey.slice(0, 12) : '');
+    delete obj.key;
+    delete obj.apiKey;
+    delete obj.keyHash;
+    obj.keyPrefix = prefix;
+    return obj;
+  };
+
   const authenticateApiKey = async (req: any, res: any, next: any) => {
     const apiKey = extractApiKeyFromRequest(req);
     if (!apiKey) {
@@ -120,7 +160,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       });
     }
 
-    const keyDoc = await ApiKey.findOne({ key: apiKey });
+    const keyDoc = await findApiKeyBySecret(apiKey);
     if (keyDoc) {
       if (keyDoc.isRevoked) {
         return res.status(403).json({ error: `API key revoked. Reason: ${keyDoc.revocationReason || 'No reason provided'}` });
@@ -131,13 +171,13 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       return next();
     }
 
-    const entDoc = await EnterpriseEndpoint.findOne({ apiKey });
+    const entDoc = await findEndpointBySecret(apiKey);
     if (entDoc) {
       if (!entDoc.isActive) {
         return res.status(403).json({ error: 'Enterprise API key is currently inactive or paused.' });
       }
       req.enterpriseEndpoint = entDoc;
-      req.apiKey = { key: entDoc.apiKey, botName: entDoc.name, botId: entDoc._id.toString(), ownerEmail: entDoc.developerEmail };
+      req.apiKey = { key: apiKey, botName: entDoc.name, botId: entDoc._id.toString(), ownerEmail: entDoc.developerEmail };
       return next();
     }
 
@@ -157,7 +197,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
   const authenticateApiKeyOrToken = async (req: any, res: any, next: any) => {
     const apiKey = extractApiKeyFromRequest(req);
     if (apiKey) {
-      const keyDoc = await ApiKey.findOne({ key: apiKey });
+      const keyDoc = await findApiKeyBySecret(apiKey);
       if (keyDoc) {
         if (keyDoc.isRevoked) {
           return res.status(403).json({ error: `API key revoked. Reason: ${keyDoc.revocationReason || 'No reason provided'}` });
@@ -174,7 +214,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     const authHeader = req.headers['authorization'];
     const token = authHeader && authHeader.split(' ')[1];
     if (token) {
-      return jwt.verify(token, process.env.JWT_SECRET || 'secret', (err: any, user: any) => {
+      return jwt.verify(token, getJwtSecret(), (err: any, user: any) => {
         if (!err && user) {
           req.user = user;
           return next();
@@ -447,7 +487,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
 
     // Check EnterpriseEndpoint first
-    const endpoint = await EnterpriseEndpoint.findOne({ apiKey: apiToken });
+    const endpoint = await findEndpointBySecret(apiToken);
     if (endpoint) {
       if (!endpoint.isActive) {
         return res.status(403).json({ error: 'Enterprise API token is inactive or revoked.' });
@@ -458,7 +498,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
 
     // Fallback: Check general ApiKey collection
-    const keyDoc = await ApiKey.findOne({ key: apiToken });
+    const keyDoc = await findApiKeyBySecret(apiToken);
     if (keyDoc) {
       if (keyDoc.isRevoked) {
         return res.status(403).json({ error: `API token revoked. Reason: ${keyDoc.revocationReason || 'No reason provided'}` });
@@ -568,7 +608,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
         await new EnterpriseVerificationLog({
           endpointId: endpoint?._id?.toString() || 'custom',
-          apiKey: req.apiToken,
+          apiKey: String(req.apiToken || '').slice(0, 12),
           email,
           userId: userid,
           status: callbackPayload.status,
@@ -684,7 +724,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       }
 
       const endpoints = await EnterpriseEndpoint.find(query).sort({ createdAt: -1 });
-      res.json(endpoints);
+      res.json(endpoints.map(maskKeyDoc));
     } catch (e: any) {
       res.status(500).json({ error: 'Failed to fetch enterprise endpoints' });
     }
@@ -709,12 +749,13 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         return res.status(400).json({ error: webhookUrlError });
       }
 
-      const randomHex = cryptoNode.randomBytes(16).toString('hex');
+      const randomHex = cryptoNode.randomBytes(24).toString('hex');
       const apiKey = `ent_live_${randomHex}`;
 
       const endpoint = new EnterpriseEndpoint({
         name: String(name).trim(),
-        apiKey,
+        keyHash: hashSecret(apiKey),
+        keyPrefix: apiKey.slice(0, 12),
         webhookUrl: cleanUrl,
         developerEmail: cleanEmail,
         description: description ? String(description).trim() : '',
@@ -730,7 +771,10 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         details: `Created enterprise endpoint "${endpoint.name}" with webhook: ${cleanUrl}`
       }).save().catch(() => null);
 
-      res.status(201).json({ success: true, endpoint });
+      // The plaintext API key is only ever returned here, at creation time.
+      const endpointResponse: any = maskKeyDoc(endpoint);
+      endpointResponse.apiKey = apiKey;
+      res.status(201).json({ success: true, endpoint: endpointResponse });
     } catch (e: any) {
       console.error('Error creating enterprise endpoint:', e);
       res.status(500).json({ error: 'Failed to create enterprise endpoint' });
@@ -760,7 +804,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
       const endpoint = await EnterpriseEndpoint.findByIdAndUpdate(owned._id, { $set: updateData }, { new: true });
       if (!endpoint) return res.status(404).json({ error: 'Endpoint not found' });
-      res.json({ success: true, endpoint });
+      res.json({ success: true, endpoint: maskKeyDoc(endpoint) });
     } catch (e: any) {
       res.status(500).json({ error: 'Failed to update enterprise endpoint' });
     }
@@ -806,7 +850,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
       await new EnterpriseVerificationLog({
         endpointId: endpoint._id.toString(),
-        apiKey: endpoint.apiKey,
+        apiKey: endpoint.keyPrefix || '',
         email: testPayload.mail,
         userId: testPayload.userid,
         status: 'approved',
@@ -956,7 +1000,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
       res.json({
         success: true,
-        entryId: created?._id || 'ent_' + Math.random().toString(36).substring(2, 8),
+        entryId: created?._id || 'ent_' + cryptoNode.randomBytes(4).toString('hex'),
         listId: banlist._id.toString(),
         message: 'Target added to custom banlist.'
       });
@@ -1302,9 +1346,10 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       const request = await ApiKeyRequest.findByIdAndUpdate(req.params.id, { status }, { new: true });
       
       if (request && status === 'approved') {
-        const key = `bs_${Math.random().toString(36).substring(2)}${Math.random().toString(36).substring(2)}`;
+        const key = `bs_${cryptoNode.randomBytes(24).toString('hex')}`;
         await new ApiKey({
-          key,
+          keyHash: hashSecret(key),
+          keyPrefix: key.slice(0, 12),
           botName: request.botName,
           botId: request.botId,
           ownerEmail: request.developerEmail
@@ -1408,7 +1453,23 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       const oldGroupId = guild.settings?.vrchatGroupId;
       const oldBotEnabled = guild.settings?.vrchatBotEnabled;
 
-      const cleanedSettings = { ...settings };
+      // Only schema-defined settings keys may be written — never merge the raw client object.
+      const ALLOWED_GUILD_SETTINGS = new Set([
+        'autoBanThreshold', 'warningThreshold', 'tempBanDuration', 'logChannelId',
+        'autoBanEnabled', 'staffRoleId', 'staffChannelId', 'verificationEnabled',
+        'verificationRoleId', 'ageRoleEnabled', 'ageRoleId', 'autoAssignAgeRole',
+        'disableAgeVerifyCommand', 'vrchatBotEnabled', 'vrchatGroupId', 'vrchatAutoBanEnabled',
+        'vrchatMutualsCheckEnabled', 'vrchatMutualsCheckChannelId', 'autoUnbanDiscordEnabled',
+        'autoUnbanVRChatEnabled', 'customBanlistId', 'banlistSelectionMode', 'customBotToken',
+        'customBotEnabled', 'customBotStatus', 'customBotActivityType', 'customBotActivityText',
+        'publicListing'
+      ]);
+      const cleanedSettings: any = {};
+      if (settings && typeof settings === 'object') {
+        for (const key of Object.keys(settings)) {
+          if (ALLOWED_GUILD_SETTINGS.has(key)) cleanedSettings[key] = settings[key];
+        }
+      }
       if (cleanedSettings.vrchatGroupId) {
         cleanedSettings.vrchatGroupId = extractVRChatGroupId(cleanedSettings.vrchatGroupId);
       }
@@ -1973,7 +2034,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
   app.post('/api/user/generate-link-code', authenticateToken, async (req: any, res) => {
     try {
-      const code = 'DASH-' + Math.random().toString(36).substring(2, 8).toUpperCase();
+      const code = 'DASH-' + generateCodeFromAlphabet('ABCDEFGHJKMNPQRSTUVWXYZ23456789', 8);
       await LinkCode.findOneAndUpdate(
         { adminId: req.user.id },
         { $set: { code, adminId: req.user.id }, $unset: { discordId: 1 } },
@@ -2117,8 +2178,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
   // VRChat identity link/unlink — verified via friend request + bio code
   const VRCHAT_LINK_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-  const generateVRChatLinkCode = () =>
-    Array.from({ length: 6 }, () => VRCHAT_LINK_CODE_ALPHABET[Math.floor(Math.random() * VRCHAT_LINK_CODE_ALPHABET.length)]).join('');
+  const generateVRChatLinkCode = () => generateCodeFromAlphabet(VRCHAT_LINK_CODE_ALPHABET, 6);
 
   app.post('/api/user/link-vrchat', authenticateToken, async (req: any, res) => {
     try {

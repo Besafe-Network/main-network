@@ -171,8 +171,8 @@ export const config = {
   vrcDiscoveryHost: process.env.VRC_DISCOVERY_HOST || '',
 
   // Security & Auth
-  jwtSecret: process.env.JWT_SECRET || 'besafe-jwt-super-secret-key-change-in-prod',
-  apiKeySalt: process.env.API_KEY_SALT || 'besafe-key-salt-production',
+  jwtSecret: process.env.JWT_SECRET || '',
+  apiKeySalt: process.env.API_KEY_SALT || '',
 
   // Email (sourced from .env)
   smtpHost: initialMail.host,

@@ -2,6 +2,7 @@ import express from 'express';
 import { escapeRegex, generateTicketAccessToken, hasTicketAccess } from '../../shared/models';
 import { findUserByQuery as sharedFindUserByQuery } from '../user-lookup';
 import { serviceClient } from '../service-client';
+import { submissionLimiter } from '../../shared/rate-limit';
 import path from 'path';
 import fs from 'fs';
 import { PassThrough } from 'stream';
@@ -759,7 +760,7 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   // 7. Public Incident Report Submission
-  app.post(['/api/v1/public/report', '/api/public/report'], async (req, res) => {
+  app.post(['/api/v1/public/report', '/api/public/report'], submissionLimiter, async (req, res) => {
     try {
       const { targetUserId, reason, evidence, reporterUserId, reporterEmail, vrchatUsername, vrchatAccount, customBanlistId } = req.body;
       if (!targetUserId || !reason) {
@@ -795,7 +796,7 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   // 8. Public Ban Appeal Submission
-  app.post(['/api/v1/public/appeal', '/api/appeal'], async (req, res) => {
+  app.post(['/api/v1/public/appeal', '/api/appeal'], submissionLimiter, async (req, res) => {
     try {
       const { userId, email, reason, vrchatAccount, evidence } = req.body;
       if (!userId || !email || !reason) {
@@ -825,19 +826,22 @@ const findUserByQuery = sharedFindUserByQuery;
     }
   });
 
-  // 9. Public Appeal Status Check
+  // 9. Public Appeal Status Check — requires the appeal's access token so
+  // arbitrary observers cannot enumerate who has appealed or read staff notes.
   app.get(['/api/v1/public/appeal-status/:userId', '/api/appeal/status/:userId'], async (req, res) => {
     try {
       const userId = (req.params.userId || '').trim();
-      const latestAppeal = await Appeal.findOne({ userId }).sort({ createdAt: -1 });
+      const latestAppeal = await Appeal.findOne({ userId }).select('+accessToken').sort({ createdAt: -1 });
 
-      if (!latestAppeal) {
-        return res.json({
-          hasActiveAppeal: false,
-          status: 'NO_APPEAL_FOUND',
-          submittedAt: null,
-          lastStaffNote: null
-        });
+      const noInfo = {
+        hasActiveAppeal: false,
+        status: 'NO_APPEAL_FOUND',
+        submittedAt: null,
+        lastStaffNote: null
+      };
+
+      if (!latestAppeal || !hasTicketAccess(latestAppeal, req.query?.token)) {
+        return res.json(noInfo);
       }
 
       res.json({
@@ -1817,7 +1821,16 @@ const findUserByQuery = sharedFindUserByQuery;
   app.get('/api/admin/api-keys', authenticateToken, isModOrAdmin, async (req, res) => {
     try {
       const keys = await ApiKey.find({ isRevoked: { $ne: true } }).sort({ createdAt: -1 });
-      res.json(keys);
+      // Never hand plaintext keys back out — hashes are useless to clients and
+      // legacy plaintext entries are reduced to their display prefix.
+      res.json(keys.map((k: any) => {
+        const obj = k.toObject();
+        const prefix = obj.keyPrefix || (typeof obj.key === 'string' ? obj.key.slice(0, 12) : '');
+        delete obj.key;
+        delete obj.keyHash;
+        obj.keyPrefix = prefix;
+        return obj;
+      }));
     } catch (e) {
       res.status(500).json({ error: 'Failed to fetch API keys' });
     }
@@ -1852,7 +1865,12 @@ const findUserByQuery = sharedFindUserByQuery;
           }
         }
 
-        res.json({ success: true, key });
+        const keyObj: any = key.toObject();
+        const prefix = keyObj.keyPrefix || (typeof keyObj.key === 'string' ? keyObj.key.slice(0, 12) : '');
+        delete keyObj.key;
+        delete keyObj.keyHash;
+        keyObj.keyPrefix = prefix;
+        res.json({ success: true, key: keyObj });
       } else {
         res.status(404).json({ error: 'API key not found' });
       }

@@ -355,10 +355,11 @@ export default function APIDocs() {
       title: 'Check Appeal Review Status',
       category: 'Reports & Appeals',
       requiresAuth: true,
-      description: 'Check the real-time status, investigator notes, or decision for a submitted appeal.',
+      description: 'Check the real-time status, investigator notes, or decision for a submitted appeal. Requires the appeal access token returned when the appeal was submitted.',
       params: [
         { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key' },
-        { name: 'userId', type: 'string', location: 'path', required: true, description: 'Discord User ID associated with appeal' }
+        { name: 'userId', type: 'string', location: 'path', required: true, description: 'Discord User ID associated with appeal' },
+        { name: 'token', type: 'string', location: 'query', required: true, description: 'Appeal access token returned at submission time' }
       ],
       responseSchema: `{
   "hasActiveAppeal": true,

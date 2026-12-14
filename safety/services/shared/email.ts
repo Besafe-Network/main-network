@@ -1,7 +1,7 @@
 import dns from 'node:dns';
 import net from 'node:net';
 import util from 'node:util';
-import nodemailer from 'nodemailer';
+import nodemailer, { Transporter } from 'nodemailer';
 import { config } from './config';
 import * as EmailTemplates from '../../emailService';
 import { SystemConfig } from './models';
@@ -17,9 +17,9 @@ export interface DashboardMailConfig {
   ehloName: string;
 }
 
-let pooledTransportV6: nodemailer.Transporter | null = null;
+let pooledTransportV6: Transporter | null = null;
 let pooledTransportV6Ip = '';
-let pooledTransportV4: nodemailer.Transporter | null = null;
+let pooledTransportV4: Transporter | null = null;
 let pooledTransportV4Ip = '';
 let pooledConfigKey = '';
 let cachedMailConfig: DashboardMailConfig | null = null;

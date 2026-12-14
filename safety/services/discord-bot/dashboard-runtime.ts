@@ -36,6 +36,7 @@ import {
 } from '@discordjs/voice';
 import { ShardConfig } from './k8s-sharding';
 import { buildTransparentBanDM, calculateDynamicTrustIndex, isValidDiscordSnowflake, ShardGuildCount } from '../shared/models';
+import { generateCodeFromAlphabet } from '../shared/crypto-utils';
 
 function getAppBaseUrl(): string {
   const raw = process.env.APP_URL || process.env.HOST || 'https://besafe.network';
@@ -2217,7 +2218,7 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
           }
         }
 
-        const code = Math.random().toString(36).substring(2, 8).toUpperCase();
+        const code = generateCodeFromAlphabet('ABCDEFGHJKMNPQRSTUVWXYZ23456789', 8);
         await LinkCode.findOneAndUpdate(
           { discordId: interaction.user.id },
           { $set: { code, discordId: interaction.user.id }, $unset: { adminId: 1 } },
@@ -2304,7 +2305,7 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
             linkReq = null;
           }
           if (!linkReq) {
-            const code = Array.from({ length: 6 }, () => CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)]).join('');
+            const code = generateCodeFromAlphabet(CODE_ALPHABET, 6);
             linkReq = await VRChatLinkRequest.create({
               discordUserId: interaction.user.id,
               vrchatUserId,
