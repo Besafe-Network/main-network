@@ -28,7 +28,8 @@ import {
   HelpCircle,
   ExternalLink,
   Shield,
-  BookOpen
+  BookOpen,
+  Package
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
@@ -856,6 +857,108 @@ func main() {
             >
               <ShieldAlert className="w-4 h-4" /> Submit Report
             </Link>
+          </div>
+        </div>
+      </div>
+
+      {/* Official SDKs */}
+      <div className="space-y-4">
+        <div className="flex items-center gap-3">
+          <Package className="w-6 h-6 text-red-600" />
+          <h2 className="text-2xl font-black tracking-tighter uppercase font-mono">Official SDKs</h2>
+        </div>
+        <p className="font-mono text-sm opacity-70 max-w-3xl">
+          Skip the raw HTTP — our maintained client libraries cover every v2 endpoint with typed responses,
+          automatic error handling, and the correct scope requirements baked in.
+        </p>
+        <div className="grid md:grid-cols-2 gap-6">
+          {/* besafe.js */}
+          <div className="bg-white dark:bg-[#1A1A1A] border-2 border-[#141414] dark:border-[#3F3F46] shadow-[-4px_4px_0px_0px_rgba(20,20,20,1)] overflow-hidden">
+            <div className="p-5 border-b-2 border-[#141414] dark:border-[#3F3F46] flex items-center justify-between">
+              <div>
+                <p className="font-mono font-black text-lg">besafe.js</p>
+                <p className="font-mono text-[10px] text-zinc-500 uppercase">Node.js / TypeScript — npm</p>
+              </div>
+              <div className="flex gap-2">
+                <a href="https://www.npmjs.com/package/besafe.js" target="_blank" rel="noopener noreferrer"
+                  className="px-2.5 py-1 bg-red-600 text-white font-mono text-[10px] font-bold uppercase hover:bg-red-700 transition-colors flex items-center gap-1">
+                  npm <ExternalLink className="w-3 h-3" />
+                </a>
+                <a href="https://github.com/Besafe-Network/BeSafe.js" target="_blank" rel="noopener noreferrer"
+                  className="px-2.5 py-1 bg-zinc-800 text-white font-mono text-[10px] font-bold uppercase hover:bg-zinc-700 transition-colors flex items-center gap-1">
+                  GitHub <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            </div>
+            <div className="p-5 space-y-4">
+              <button
+                type="button"
+                onClick={() => handleCopy('npm install besafe.js', 'sdk-js-install')}
+                className="w-full flex items-center justify-between px-3 py-2 bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 font-mono text-xs hover:border-red-500 transition-colors group cursor-pointer"
+              >
+                <span><span className="text-zinc-400 select-none">$ </span>npm install besafe.js</span>
+                {copiedId === 'sdk-js-install' ? <Check className="w-3.5 h-3.5 text-green-500" /> : <Copy className="w-3.5 h-3.5 text-zinc-400 group-hover:text-red-500" />}
+              </button>
+              <pre className="p-3 bg-[#141414] text-zinc-300 font-mono text-[11px] leading-relaxed overflow-x-auto">{`import { BeSafeClient } from 'besafe.js';
+
+const client = new BeSafeClient({
+  apiKey: 'bs_your_key_here'
+});
+
+// Join-gate threat check
+const check = await client.users.check('123456789012345678');
+if (check.isThreat) {
+  console.log(\`Threat: \${check.threatLevel} (\${check.trustIndex})\`);
+}`}</pre>
+              <p className="font-mono text-[10px] text-zinc-500 leading-relaxed">
+                Namespaced methods for all 19 endpoints: users, bans, reports, appeals, verifications,
+                watchlist, banlists, guilds, keys — plus typed errors and full .d.ts IntelliSense.
+              </p>
+            </div>
+          </div>
+
+          {/* besafe.py */}
+          <div className="bg-white dark:bg-[#1A1A1A] border-2 border-[#141414] dark:border-[#3F3F46] shadow-[-4px_4px_0px_0px_rgba(20,20,20,1)] overflow-hidden">
+            <div className="p-5 border-b-2 border-[#141414] dark:border-[#3F3F46] flex items-center justify-between">
+              <div>
+                <p className="font-mono font-black text-lg">besafe.py</p>
+                <p className="font-mono text-[10px] text-zinc-500 uppercase">Python 3.9+ — PyPI, sync + async</p>
+              </div>
+              <div className="flex gap-2">
+                <a href="https://pypi.org/project/besafe.py/" target="_blank" rel="noopener noreferrer"
+                  className="px-2.5 py-1 bg-blue-600 text-white font-mono text-[10px] font-bold uppercase hover:bg-blue-700 transition-colors flex items-center gap-1">
+                  PyPI <ExternalLink className="w-3 h-3" />
+                </a>
+                <a href="https://github.com/Besafe-Network/BeSafe.py" target="_blank" rel="noopener noreferrer"
+                  className="px-2.5 py-1 bg-zinc-800 text-white font-mono text-[10px] font-bold uppercase hover:bg-zinc-700 transition-colors flex items-center gap-1">
+                  GitHub <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            </div>
+            <div className="p-5 space-y-4">
+              <button
+                type="button"
+                onClick={() => handleCopy('pip install besafe.py', 'sdk-py-install')}
+                className="w-full flex items-center justify-between px-3 py-2 bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 font-mono text-xs hover:border-blue-500 transition-colors group cursor-pointer"
+              >
+                <span><span className="text-zinc-400 select-none">$ </span>pip install besafe.py</span>
+                {copiedId === 'sdk-py-install' ? <Check className="w-3.5 h-3.5 text-green-500" /> : <Copy className="w-3.5 h-3.5 text-zinc-400 group-hover:text-blue-500" />}
+              </button>
+              <pre className="p-3 bg-[#141414] text-zinc-300 font-mono text-[11px] leading-relaxed overflow-x-auto">{`import besafe
+
+client = besafe.Client(api_key="bs_your_key_here")
+
+# Join-gate threat check
+check = client.users.check("123456789012345678")
+if check["isThreat"]:
+    print(f"Threat: {check['threatLevel']}")
+
+# discord.py bots: use besafe.AsyncClient`}</pre>
+              <p className="font-mono text-[10px] text-zinc-500 leading-relaxed">
+                Sync and asyncio clients with identical coverage — use AsyncClient inside discord.py so
+                join-gate checks never block your event loop. Snake_case in, typed responses out.
+              </p>
+            </div>
           </div>
         </div>
       </div>

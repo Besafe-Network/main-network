@@ -153,6 +153,36 @@ export function registerAuthRoutes(app: express.Express, context: any) {
 // --- API Routes ---
 
   // Admin Auth Routes
+  // Best-effort avatar refresh: Discord retires old avatar hashes when a user
+  // changes their avatar, so a URL captured at link time eventually 404s.
+  // Re-fetch the current hash with the bot token on every login. Discord-sourced
+  // (or missing) avatars are refreshed; custom non-Discord URLs are preserved.
+  const refreshDiscordAvatarUrl = async (adminUser: any) => {
+    try {
+      const discordId = String(adminUser?.discordId || '').trim();
+      const botToken = process.env.DISCORD_TOKEN;
+      if (!discordId || !botToken) return;
+      const existing = String(adminUser.avatarUrl || '');
+      if (existing && !existing.includes('cdn.discordapp.com')) return;
+
+      const response = await axios.get(`https://discord.com/api/v10/users/${discordId}`, {
+        headers: { Authorization: `Bot ${botToken}` },
+        timeout: 5000
+      });
+      const discordUser = response.data || {};
+      const freshUrl = discordUser.avatar
+        ? `https://cdn.discordapp.com/avatars/${discordId}/${discordUser.avatar}.png?size=256`
+        : `https://cdn.discordapp.com/embed/avatars/${Number(discordUser.discriminator || 0) % 5}.png`;
+
+      if (freshUrl && freshUrl !== existing) {
+        adminUser.avatarUrl = freshUrl;
+        await adminUser.save();
+      }
+    } catch {
+      // Avatar freshness is cosmetic — never block a login over it.
+    }
+  };
+
   app.post('/api/auth/login', loginLimiter, async (req, res) => {
     const { username, password } = req.body;
     if (!username || !password) return res.status(400).json({ error: 'Username or email and password required' });
@@ -191,6 +221,8 @@ export function registerAuthRoutes(app: express.Express, context: any) {
         await adminUser.save();
       }
     }
+
+    await refreshDiscordAvatarUrl(adminUser);
 
     const token = jwt.sign({ id: adminUser._id, username: adminUser.username, role: adminUser.role }, getJwtSecret(), { expiresIn: '24h' });
     res.json({ token, username: adminUser.username, role: adminUser.role, isAgeVerified: adminUser.isAgeVerified });
@@ -353,7 +385,13 @@ export function registerAuthRoutes(app: express.Express, context: any) {
           adminUser.email = discordEmail;
           adminUser.isEmailVerified = true;
         }
-        if (!adminUser.avatarUrl) adminUser.avatarUrl = avatarUrl;
+        // Keep Discord-sourced avatars fresh: Discord retires old avatar hashes
+        // after a user changes their avatar, so a URL captured once at link time
+        // eventually starts returning 404. Custom (non-Discord-CDN) avatars are
+        // user-chosen and left untouched.
+        if (!adminUser.avatarUrl || String(adminUser.avatarUrl).includes('cdn.discordapp.com')) {
+          adminUser.avatarUrl = avatarUrl;
+        }
         if (!adminUser.displayName) adminUser.displayName = displayName;
         await adminUser.save();
       } else {
