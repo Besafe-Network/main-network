@@ -46,7 +46,7 @@ interface EndpointDoc {
   method: 'GET' | 'POST' | 'DELETE' | 'PUT';
   path: string;
   title: string;
-  category: 'User Safety' | 'Threat Watchlist' | 'Reports & Appeals' | 'Enforcement' | 'Custom Banlists' | 'Guild Node Management';
+  category: 'User Safety' | 'Age Verification' | 'Threat Watchlist' | 'Reports & Appeals' | 'Enforcement' | 'Custom Banlists' | 'Guild Node Management';
   requiresAuth?: boolean;
   description: string;
   params: EndpointParam[];
@@ -83,6 +83,7 @@ export default function APIDocs() {
   const categories = [
     'ALL', 
     'User Safety', 
+    'Age Verification', 
     'Threat Watchlist', 
     'Reports & Appeals', 
     'Enforcement', 
@@ -329,21 +330,69 @@ export default function APIDocs() {
       path: '/api/v2/verifications',
       defaultSamplePath: '/api/v2/verifications',
       title: 'Submit Age Verification',
-      category: 'Enforcement',
+      category: 'Age Verification',
       requiresAuth: true,
-      description: 'Submit an age verification request for investigator review, including ID document and face photo. Requires an admin key — issued directly by staff.',
+      description: 'Submit an age verification request for investigator review, including ID document and face photo. The user is emailed at the provided address once staff approve or reject. Requires a read/write or admin key.',
       params: [
-        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write or admin API key' },
         { name: 'userId', type: 'string', location: 'body', required: true, description: 'Target Discord User ID' },
         { name: 'idPhoto', type: 'string', location: 'body', required: true, description: 'Base64-encoded ID document photo' },
         { name: 'facePhoto', type: 'string', location: 'body', required: true, description: 'Base64-encoded face photo' },
-        { name: 'dob', type: 'string', location: 'body', required: true, description: 'Date of birth (ISO 8601)' }
+        { name: 'dob', type: 'string', location: 'body', required: true, description: 'Date of birth (ISO 8601)' },
+        { name: 'email', type: 'string', location: 'body', required: true, description: 'User contact email — receives the approval/rejection notification' },
+        { name: 'username', type: 'string', location: 'body', required: false, description: 'Display username, helps investigators match the request' }
       ],
-      sampleBody: { userId: "123456789012345678", idPhoto: "data:image/jpeg;base64,...", facePhoto: "data:image/jpeg;base64,...", dob: "1999-05-15" },
+      sampleBody: { userId: "123456789012345678", idPhoto: "data:image/jpeg;base64,...", facePhoto: "data:image/jpeg;base64,...", dob: "1999-05-15", email: "member@example.com", username: "CoolMember" },
       responseSchema: `{
   "success": true,
   "requestId": "67a1b2c3d4e5f6a7b8c9d0e1",
-  "message": "Verification request queued for investigator review."
+  "status": "pending",
+  "message": "Verification request queued for investigator review. The user will be emailed once a decision is made."
+}`
+    },
+    {
+      id: 'get-verification-request',
+      method: 'GET',
+      path: '/api/v2/verifications/:requestId',
+      defaultSamplePath: '/api/v2/verifications/67a1b2c3d4e5f6a7b8c9d0e1',
+      title: 'Check Verification Request Status',
+      category: 'Age Verification',
+      requiresAuth: true,
+      description: 'Poll the review status of a previously submitted age verification request. Any key tier, including read-only. dob is only exposed once approved — never for pending or rejected requests. ID documents are purged after review and are never returned.',
+      params: [
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key (any scope)' },
+        { name: 'requestId', type: 'string', location: 'path', required: true, description: 'Request ID returned by the submission' }
+      ],
+      responseSchema: `{
+  "requestId": "67a1b2c3d4e5f6a7b8c9d0e1",
+  "userId": "123456789012345678",
+  "status": "approved",
+  "isVerified": true,
+  "dob": "1999-05-15",
+  "submittedAt": "2026-02-01T10:00:00Z",
+  "reviewedAt": "2026-02-02T14:30:00Z"
+}`
+    },
+    {
+      id: 'get-user-verification',
+      method: 'GET',
+      path: '/api/v2/users/:userId/verification',
+      defaultSamplePath: '/api/v2/users/123456789012345678/verification',
+      title: 'Check User Age Verification',
+      category: 'Age Verification',
+      requiresAuth: true,
+      description: 'The read-tier age check: whether a user is age-verified on BeSafe, plus their date of birth and exact age whenever on file. Any key tier, including read-only. Use isVerified to decide whether the dob is staff-confirmed.',
+      params: [
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key (any scope)' },
+        { name: 'userId', type: 'string', location: 'path', required: true, description: 'Discord User ID to check' }
+      ],
+      responseSchema: `{
+  "userId": "123456789012345678",
+  "isVerified": true,
+  "dob": "1999-05-15",
+  "age": 26,
+  "isAdult": true,
+  "verifiedAt": "2026-02-02T14:30:00Z"
 }`
     },
     // --- Reports & Appeals (write scope) ---

@@ -269,6 +269,33 @@ export const getAppealOutcomeEmail = (userId: string, status: 'approved' | 'deni
   };
 };
 
+export const getVerificationOutcomeEmail = (status: 'approved' | 'rejected', notes?: string) => {
+  const approved = status === 'approved';
+  const content = `
+    <h2 style="text-transform: uppercase; color: ${approved ? '#059669' : '#dc2626'};">
+      Age Verification ${approved ? 'APPROVED' : 'REJECTED'}
+    </h2>
+    <p>The BeSafe Network investigative team has completed the review of your age verification request.</p>
+    
+    <div style="background-color: #f0f0f0; border-left: 4px solid #141414; padding: 20px; margin: 20px 0;">
+      <strong>DECISION:</strong> ${approved ? 'IDENTITY VERIFIED — 18+ CONFIRMED' : 'VERIFICATION REJECTED'}<br/>
+      ${!approved && notes ? `<br/><strong>REVIEWER NOTES:</strong><br/>"${notes}"` : ''}
+    </div>
+    
+    ${approved
+      ? '<p>Your age verification has been approved. You now have access to age-restricted features in all participating Discord servers and VRChat communities. Your identification documents have been permanently purged from our systems.</p>'
+      : '<p>Your age verification was rejected. You may submit a new request with clearer documentation. If you believe this decision was made in error, please contact our staff team.</p>'
+    }
+
+    <p style="margin-top: 30px; font-size: 11px; opacity: 0.6;">© 2026 BeSafe Network / Global Identity &amp; Safety Layer</p>
+  `;
+  return {
+    subject: `Age Verification ${approved ? 'Approved' : 'Rejected'} — BeSafe Network`,
+    html: baseTemplate(content),
+    text: `Your age verification was ${approved ? 'approved — you now have access to age-restricted features' : `rejected${notes ? `. Reason: ${notes}` : ''}`}.`
+  };
+};
+
 export const getReportOutcomeEmail = (targetId: string, status: 'reviewed' | 'dismissed') => {
   const content = `
     <h2 style="text-transform: uppercase;">Safety Report Outcome</h2>
