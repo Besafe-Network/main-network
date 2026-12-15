@@ -179,6 +179,52 @@ export default function APIDocs() {
 }`
     },
     {
+      id: 'post-check-batch',
+      method: 'POST',
+      path: '/api/v2/users/check-batch',
+      defaultSamplePath: '/api/v2/users/check-batch',
+      title: 'Batch Threat Check',
+      category: 'User Safety',
+      requiresAuth: true,
+      description: 'Check up to 100 Discord or VRChat user IDs in a single request — built for partner bots scanning full member rosters. Exact-match only (no fuzzy search); each result is keyed by the input you sent.',
+      params: [
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key (any scope)' },
+        { name: 'userIds', type: 'array', location: 'body', required: true, description: 'Array of up to 100 Discord snowflakes or VRChat user IDs' }
+      ],
+      responseSchema: `{
+  "count": 2,
+  "results": [
+    {
+      "input": "123456789012345678",
+      "found": true,
+      "id": "123456789012345678",
+      "isBanned": true,
+      "isThreat": true,
+      "isDangerous": true,
+      "isTrusted": false,
+      "isVerified": false,
+      "trustIndex": "BLACKLISTED",
+      "threatLevel": "CRITICAL",
+      "reputationScore": -20,
+      "banReason": "Confirmed raid coordination",
+      "caseNumber": "CASE-4123"
+    },
+    {
+      "input": "usr_8fa091bb-0000-0000-0000-000000000000",
+      "found": false,
+      "isBanned": false,
+      "isThreat": false,
+      "isDangerous": false,
+      "isTrusted": false,
+      "isVerified": false,
+      "trustIndex": "ALL CLEAR",
+      "threatLevel": "LOW",
+      "reputationScore": 0
+    }
+  ]
+}`
+    },
+    {
       id: 'get-unified-lookup',
       method: 'GET',
       path: '/api/v2/lookup?q=example',
@@ -217,14 +263,17 @@ export default function APIDocs() {
       title: 'Dangerous Persons Watchlist Feed',
       category: 'Threat Watchlist',
       requiresAuth: true,
-      description: 'Curated feed of confirmed high-risk individuals and dangerous ban cases. Combines case-file intelligence with legacy threat records, deduplicated.',
+      description: 'Curated feed of confirmed high-risk individuals and dangerous ban cases. Combines case-file intelligence with legacy threat records, deduplicated. Supports incremental sync via the since parameter — note that removals are not represented in incremental results, so perform a full sync (no since) periodically to reconcile deletions.',
       params: [
         { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Your issued Developer API Key (any scope)' },
         { name: 'limit', type: 'number', location: 'query', required: false, description: 'Max entries to return (default 50, max 1000)' },
-        { name: 'severity', type: 'string', location: 'query', required: false, description: 'Filter by severity: CRITICAL, HIGH, or MEDIUM' }
+        { name: 'severity', type: 'string', location: 'query', required: false, description: 'Filter by severity: CRITICAL, HIGH, or MEDIUM' },
+        { name: 'since', type: 'string', location: 'query', required: false, description: 'ISO 8601 timestamp for incremental sync — only entries changed since then are returned. Pass the syncedAt value from the previous response on each poll.' }
       ],
       responseSchema: `{
   "count": 1,
+  "incremental": false,
+  "syncedAt": "2026-02-01T14:30:45.000Z",
   "results": [
     {
       "caseNumber": "CASE-4123",
@@ -577,7 +626,7 @@ export default function APIDocs() {
       params: [
         { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
         { name: 'guildId', type: 'string', location: 'path', required: true, description: 'Discord Guild ID' },
-        { name: 'settings', type: 'object', location: 'body', required: true, description: 'Settings object (autoBanEnabled, logChannelId, vrchatGroupId, ...)' }
+        { name: 'settings', type: 'object', location: 'body', required: true, description: 'Settings object — enforcement (autoBanEnabled, logChannelId), security suite (raidDetectionEnabled, antiNukeEnabled, scamLinkProtectionEnabled, modmailEnabled, minAccountAgeDays, securityDigestEnabled), VRChat (vrchatGroupId, vrchatAutoAcceptJoinRequests)' }
       ],
       sampleBody: { settings: { autoBanEnabled: true, logChannelId: "112233445566778899" } },
       responseSchema: `{

@@ -28,6 +28,7 @@ import { resolve4 } from 'node:dns/promises';
 let scanInterval: NodeJS.Timeout | null = null;
 let displayNamesInterval: NodeJS.Timeout | null = null;
 let mutualsInterval: NodeJS.Timeout | null = null;
+let joinRequestsInterval: NodeJS.Timeout | null = null;
 let ageSyncInterval: NodeJS.Timeout | null = null;
 let isScanning = false;
 let isCheckingMutuals = false;
@@ -312,6 +313,158 @@ async function fetchVRChatGroupMemberIds(
   return [...ids];
 }
 
+// ---------------------------------------------------------------------------
+// VRChat group join-request automation (#5)
+//
+// For groups whose linked Discord guild enables vrchatAutoAcceptJoinRequests:
+//   - users on an active ban case or globally banned -> request DENIED
+//   - everyone else -> request ACCEPTED, optionally gated on age verification
+//     (isAgeVerified or vrchatAgeVerified) via vrchatAutoAcceptRequireVerified
+// ---------------------------------------------------------------------------
+
+let isProcessingJoinRequests = false;
+
+export async function processVRChatGroupJoinRequests(
+  instanceId?: number,
+  totalInstances?: number
+) {
+  if (isProcessingJoinRequests) return;
+  isProcessingJoinRequests = true;
+
+  try {
+    const topology = await getVRChatShardTopology();
+    const activeInstanceId = instanceId ?? topology.instanceId;
+    const activeInstanceCount = totalInstances ?? topology.totalInstances;
+
+    const config = await SystemConfig.findOne({ id: 'main' });
+    if (!config || !config.vrchatBotEnabled) return;
+    if ((!config.vrchatUsername || !config.vrchatPassword) && !config.vrchatCookie) return;
+
+    const guilds = await Guild.find({
+      'settings.vrchatBotEnabled': true,
+      'settings.vrchatAutoAcceptJoinRequests': true,
+      'settings.vrchatGroupId': { $nin: ['', null] },
+    }).catch(() => []);
+    if (guilds.length === 0) return;
+
+    const guildsByGroup = new Map<string, any[]>();
+    for (const g of guilds) {
+      const gid = String(g.settings?.vrchatGroupId || '').trim();
+      if (!gid) continue;
+      const list = guildsByGroup.get(gid) || [];
+      list.push(g);
+      guildsByGroup.set(gid, list);
+    }
+
+    const allGroups = [...guildsByGroup.keys()].sort();
+    const assignedGroups = allGroups.filter((_, idx) => idx % activeInstanceCount === activeInstanceId);
+    if (assignedGroups.length === 0) return;
+
+    // Banned users are denied regardless of which guild triggered the scan.
+    const activeBanCases = await BanCase.find({ status: 'active' }).lean().catch(() => [] as any[]);
+    const bannedVRChatIds = new Set<string>();
+    for (const bCase of activeBanCases as any[]) {
+      for (const va of bCase.vrchatAccounts || []) {
+        const id = (va.vrchatUserId || '').trim();
+        if (id.startsWith('usr_')) bannedVRChatIds.add(id.toLowerCase());
+      }
+    }
+    const bannedUsers = await User.find({ isBanned: true, vrchatUserId: { $regex: '^usr_' } }).select('vrchatUserId vrchatAlts').lean().catch(() => [] as any[]);
+    for (const u of bannedUsers as any[]) {
+      if (u.vrchatUserId) bannedVRChatIds.add(u.vrchatUserId.toLowerCase());
+      for (const alt of u.vrchatAlts || []) {
+        if (alt?.vrchatUserId) bannedVRChatIds.add(alt.vrchatUserId.toLowerCase());
+      }
+    }
+
+    for (const groupId of assignedGroups) {
+      const groupGuilds = guildsByGroup.get(groupId) || [];
+      // Strictest verification requirement across the guilds using this group.
+      const requireVerified = groupGuilds.some((g) => g.settings?.vrchatAutoAcceptRequireVerified !== false);
+
+      let bot;
+      try {
+        bot = await getBotForGroup(config, groupId);
+      } catch {
+        continue;
+      }
+
+      let headers: any, apiKey: string;
+      try {
+        const auth = await getVRChatAuthHeadersForBot(bot, config);
+        headers = auth.headers;
+        apiKey = auth.apiKey;
+      } catch {
+        continue;
+      }
+
+      let requests: any[] = [];
+      try {
+        const resp = await fetch(`https://api.vrchat.cloud/api/1/groups/${encodeURIComponent(groupId)}/requests?apiKey=${apiKey}&n=100`, {
+          headers
+        });
+        if (!resp.ok) continue;
+        const data = await resp.json();
+        if (Array.isArray(data)) requests = data;
+      } catch {
+        continue;
+      }
+      if (requests.length === 0) continue;
+
+      for (const request of requests) {
+        const vrchatUserId = String(request?.userId || request?.user?.id || '').trim();
+        if (!vrchatUserId.startsWith('usr_')) continue;
+
+        let action: 'accept' | 'deny' | null = null;
+        try {
+          if (bannedVRChatIds.has(vrchatUserId.toLowerCase())) {
+            action = 'deny';
+          } else {
+            const userRecord = await User.findOne({
+              $or: [
+                { vrchatUserId },
+                { 'vrchatAlts.vrchatUserId': vrchatUserId }
+              ]
+            }).lean().catch(() => null);
+
+            if (userRecord?.isBanned) {
+              action = 'deny';
+            } else if (requireVerified) {
+              const verified = !!(userRecord?.isAgeVerified || userRecord?.vrchatAgeVerified);
+              // Unverified users stay pending - staff can still review manually.
+              action = verified ? 'accept' : null;
+            } else {
+              action = 'accept';
+            }
+          }
+
+          if (!action) continue;
+
+          await fetch(
+            `https://api.vrchat.cloud/api/1/groups/${encodeURIComponent(groupId)}/requests/${encodeURIComponent(vrchatUserId)}?apiKey=${apiKey}`,
+            {
+              method: 'PUT',
+              headers,
+              body: JSON.stringify({ action })
+            }
+          ).then(async (resp) => {
+            if (resp.ok) {
+              console.log(`[VRChat JoinRequests] ${action.toUpperCase()} ${vrchatUserId} in ${groupId}${action === 'deny' ? ' (banned)' : ''}`);
+            }
+          }).catch(() => null);
+
+          // Gentle pacing - VRChat rate limits aggressively.
+          await new Promise(r => setTimeout(r, 1200));
+        } catch {}
+      }
+    }
+  } catch (e) {
+    console.error('[VRChat JoinRequests] processor error:', e);
+  } finally {
+    isProcessingJoinRequests = false;
+  }
+}
+
 export async function checkNewVRChatGroupMembers(
   instanceId?: number,
   totalInstances?: number
@@ -589,6 +742,8 @@ export function startVRChatWorkers(
   scanInterval = setInterval(() => scanAndBanBlacklistedUsers(), 2 * 60 * 1000);
   displayNamesInterval = setInterval(checkAndSyncVRChatDisplayNames, 12 * 60 * 60 * 1000);
   mutualsInterval = setInterval(checkNewVRChatGroupMembers, 5 * 60 * 1000);
+  joinRequestsInterval = setInterval(() => void processVRChatGroupJoinRequests(), 2 * 60 * 1000);
+  setTimeout(() => void processVRChatGroupJoinRequests(), 90000);
   ageSyncInterval = setInterval(syncVRChatAgeVerificationFlags, 6 * 60 * 60 * 1000);
 }
 

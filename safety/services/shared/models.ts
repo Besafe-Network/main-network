@@ -314,6 +314,34 @@ export const guildSchema = new mongoose.Schema({
     autoUnbanDiscordEnabled: { type: Boolean, default: true },
     autoUnbanVRChatEnabled: { type: Boolean, default: true },
     customBanlistId: { type: String, default: "" },
+    // Fresh/alt account join policy (#6)
+    minAccountAgeDays: { type: Number, default: 0 },
+    altAccountAction: { type: String, default: 'alert' },
+    quarantineRoleId: { type: String, default: "" },
+    // Raid detection + auto-lockdown (#1)
+    raidDetectionEnabled: { type: Boolean, default: false },
+    raidJoinThreshold: { type: Number, default: 8 },
+    raidJoinWindowSeconds: { type: Number, default: 30 },
+    raidAction: { type: String, default: 'lockdown' },
+    raidKickNewMembers: { type: Boolean, default: false },
+    raidLockdownMinutes: { type: Number, default: 30 },
+    // Network scam-link defense (#2)
+    scamLinkProtectionEnabled: { type: Boolean, default: false },
+    scamLinkAction: { type: String, default: 'delete' },
+    // Modmail (#9)
+    modmailEnabled: { type: Boolean, default: false },
+    modmailChannelId: { type: String, default: "" },
+    // Anti-nuke audit monitoring (#7)
+    antiNukeEnabled: { type: Boolean, default: false },
+    antiNukeAction: { type: String, default: 'alert' },
+    antiNukeThreshold: { type: Number, default: 5 },
+    antiNukeWindowSeconds: { type: Number, default: 60 },
+    // VRChat group join-request automation (#5)
+    vrchatAutoAcceptJoinRequests: { type: Boolean, default: false },
+    vrchatAutoAcceptRequireVerified: { type: Boolean, default: true },
+    // Weekly security digest (#13)
+    securityDigestEnabled: { type: Boolean, default: false },
+    lastSecurityDigestAt: { type: Date },
     banlistSelectionMode: { type: String, enum: ['both', 'global', 'custom'], default: 'global' },
     customBotToken: { type: String, default: "" },
     customBotEnabled: { type: Boolean, default: false },
@@ -680,6 +708,37 @@ export const ShardGuildCount = mongoose.model('ShardGuildCount', shardGuildCount
 export const VRChatGroupMemberSnapshot = mongoose.model('VRChatGroupMemberSnapshot', vrChatGroupMemberSnapshotSchema);
 export const VRChatLinkRequest = mongoose.model('VRChatLinkRequest', vrChatLinkRequestSchema);
 export const EnforcementJob = mongoose.model('EnforcementJob', enforcementJobSchema);
+
+// --- Network-shared malicious domain intelligence (#2) ---
+// One guild reports/flags a scam domain, every guild in the network blocks it.
+export const MaliciousDomain = mongoose.model('MaliciousDomain', new mongoose.Schema({
+  domain: { type: String, required: true, unique: true, index: true },
+  reason: { type: String, default: "" },
+  addedBy: { type: String, default: "" },
+  hits: { type: Number, default: 0 },
+  createdAt: { type: Date, default: Date.now }
+}));
+
+// --- Modmail thread mapping (#9) ---
+export const ModmailThread = mongoose.model('ModmailThread', new mongoose.Schema({
+  userId: { type: String, required: true, index: true },
+  guildId: { type: String, required: true },
+  channelId: { type: String, required: true },
+  threadId: { type: String, required: true, unique: true },
+  status: { type: String, enum: ['open', 'closed'], default: 'open', index: true },
+  createdAt: { type: Date, default: Date.now },
+  lastMessageAt: { type: Date, default: Date.now }
+}));
+
+// --- Per-guild security event log (#13/#14) ---
+// Feeds the weekly digest and health score. Auto-expires after 30 days.
+export const GuildSecurityEvent = mongoose.model('GuildSecurityEvent', new mongoose.Schema({
+  guildId: { type: String, required: true, index: true },
+  type: { type: String, required: true },
+  userId: { type: String, default: "" },
+  details: { type: String, default: "" },
+  createdAt: { type: Date, default: Date.now, expires: 30 * 24 * 60 * 60 }
+}));
 
 // Safe Save Helpers
 export async function safeSaveReport(report: any) {

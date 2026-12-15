@@ -704,7 +704,12 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         'vrchatMutualsCheckEnabled', 'vrchatMutualsCheckChannelId', 'autoUnbanDiscordEnabled',
         'autoUnbanVRChatEnabled', 'customBanlistId', 'banlistSelectionMode', 'customBotToken',
         'customBotEnabled', 'customBotStatus', 'customBotActivityType', 'customBotActivityText',
-        'publicListing'
+        'minAccountAgeDays', 'altAccountAction', 'quarantineRoleId',
+        'raidDetectionEnabled', 'raidJoinThreshold', 'raidJoinWindowSeconds', 'raidAction',
+        'raidKickNewMembers', 'raidLockdownMinutes', 'scamLinkProtectionEnabled', 'scamLinkAction',
+        'modmailEnabled', 'modmailChannelId', 'antiNukeEnabled', 'antiNukeAction',
+        'antiNukeThreshold', 'antiNukeWindowSeconds', 'vrchatAutoAcceptJoinRequests',
+        'vrchatAutoAcceptRequireVerified', 'securityDigestEnabled', 'publicListing'
       ]);
       const cleanedSettings: any = {};
       if (settings && typeof settings === 'object') {
@@ -849,6 +854,93 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     } catch (e: any) {
       console.error('[Discord Data Endpoint] Error fetching channels & roles:', e?.message);
       res.status(500).json({ error: e?.message || 'Failed to fetch Discord server channels and roles' });
+    }
+  });
+
+  // --- Guild security health score (#14) ---
+  app.get('/api/user/guilds/:guildId/security-score', authenticateToken, async (req: any, res) => {
+    try {
+      const { guildId } = req.params;
+      const adminUser = await Admin.findById(req.user.id);
+      if (!adminUser) return res.status(404).json({ error: 'User not found' });
+
+      const guild = await Guild.findOne({ id: guildId });
+      if (!guild) return res.status(404).json({ error: 'Guild not found' });
+
+      if (adminUser.role !== 'admin' && (!adminUser.discordId || guild.ownerId !== adminUser.discordId)) {
+        return res.status(403).json({ error: 'Permission denied' });
+      }
+
+      const settings: any = guild.settings || {};
+      const checks: Array<{ key: string; label: string; points: number; passed: boolean; recommendation?: string }> = [];
+      const add = (key: string, label: string, points: number, passed: boolean, recommendation?: string) =>
+        checks.push({ key, label, points, passed, recommendation });
+
+      add('joinGate', 'Join gate enforcement (auto-ban or auto-kick)', 15,
+        !!(settings.autoBanEnabled || settings.autoKickEnabled),
+        'Enable auto-ban or auto-kick so known threats never settle in.');
+
+      add('staffChannel', 'Staff alert channel configured', 10,
+        !!(settings.staffChannelId || settings.logChannelId),
+        'Set a staff channel so security alerts reach your team.');
+
+      add('raidDetection', 'Raid detection + auto-lockdown', 10,
+        !!settings.raidDetectionEnabled,
+        'Enable raid detection - join waves lock the server down automatically.');
+
+      add('scamLinks', 'Network scam-link protection', 10,
+        !!settings.scamLinkProtectionEnabled,
+        'Enable scam-link protection - domains flagged network-wide get blocked here too.');
+
+      add('antiNuke', 'Anti-nuke audit monitoring', 10,
+        !!settings.antiNukeEnabled,
+        'Enable anti-nuke - mass deletions get flagged and rogue staff get stripped.');
+
+      add('altPolicy', 'Fresh-account join policy', 5,
+        Number(settings.minAccountAgeDays) > 0,
+        'Set a minimum account age - throwaway alts are the first tool of raiders.');
+
+      add('modmail', 'Modmail staff threads', 5,
+        !!settings.modmailEnabled,
+        'Enable modmail so members can reach staff without public drama.');
+
+      add('ageVerification', 'Age verification integration', 5,
+        !!(settings.ageVerifiedRoleId || settings.nsfwRoleId),
+        'Configure verified/adult roles - verified users get access automatically.');
+
+      add('vrchatIntegration', 'VRChat group integration', 10,
+        !!(settings.vrchatBotEnabled && settings.vrchatGroupId),
+        'Link your VRChat group - bans follow users across platforms.');
+
+      add('digest', 'Weekly security digest', 5,
+        !!settings.securityDigestEnabled,
+        'Enable the weekly digest - staff see what defenses fired.');
+
+      // Recent backup check
+      let backupRecent = false;
+      try {
+        const latest = await ServerBackup.findOne({ guildId }).sort({ createdAt: -1 }).lean().catch(() => null);
+        if (latest && Date.now() - new Date((latest as any).createdAt).getTime() < 7 * 24 * 60 * 60 * 1000) backupRecent = true;
+      } catch {}
+      add('backup', 'Server backup within the last 7 days', 10, backupRecent,
+        'Create a backup - it is your recovery path after a successful raid or nuke.');
+
+      const score = checks.filter(c => c.passed).reduce((sum, c) => sum + c.points, 0);
+      const maxScore = checks.reduce((sum, c) => sum + c.points, 0);
+      const recommendations = checks.filter(c => !c.passed && c.recommendation)
+        .sort((a, b) => b.points - a.points)
+        .map(c => ({ key: c.key, label: c.label, points: c.points, recommendation: c.recommendation }));
+
+      res.json({
+        score,
+        maxScore,
+        grade: score >= 85 ? 'A' : score >= 70 ? 'B' : score >= 50 ? 'C' : score >= 30 ? 'D' : 'F',
+        checks,
+        recommendations
+      });
+    } catch (e: any) {
+      console.error('[Security Score] error:', e?.message);
+      res.status(500).json({ error: 'Failed to compute security score' });
     }
   });
 

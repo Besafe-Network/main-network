@@ -37,6 +37,7 @@ import {
 import { ShardConfig } from './k8s-sharding';
 import { buildTransparentBanDM, calculateDynamicTrustIndex, isValidDiscordSnowflake, ShardGuildCount } from '../shared/models';
 import { generateCodeFromAlphabet } from '../shared/crypto-utils';
+import { registerGuildSecurityFeatures, startSecurityDigestScheduler, recordSecurityEvent } from './guild-security';
 
 function getAppBaseUrl(): string {
   const raw = process.env.APP_URL || process.env.HOST || 'https://besafe.network';
@@ -62,6 +63,9 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
       GatewayIntentBits.MessageContent,
       GatewayIntentBits.GuildMembers,
       GatewayIntentBits.GuildVoiceStates,
+      // GuildModeration: anti-nuke ban monitoring. DirectMessages: modmail.
+      GatewayIntentBits.GuildModeration,
+      GatewayIntentBits.DirectMessages,
     ],
     partials: [Partials.Message, Partials.Channel, Partials.Reaction],
   };
@@ -1233,6 +1237,9 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
         GatewayIntentBits.MessageContent,
         GatewayIntentBits.GuildMembers,
         GatewayIntentBits.GuildVoiceStates,
+        // Anti-nuke ban monitoring in the custom bot's guild. No DirectMessages:
+        // modmail DMs are routed to the main client only.
+        GatewayIntentBits.GuildModeration,
       ],
       partials: [Partials.Message, Partials.Channel, Partials.Reaction],
     });
@@ -1480,6 +1487,14 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
     // Report server count to top.gg on boot and every 30 minutes
     void postMainBotTopggStats();
     setInterval(() => void postMainBotTopggStats(), 30 * 60 * 1000);
+
+    startSecurityDigestScheduler({
+      mainClient: client,
+      shouldHandleGuildOnClient,
+      isGuildOwnedByThisShard,
+      getGuildDiscordClient,
+      shardConfig
+    });
 
     setTimeout(() => void scanAndBanCustomBanlistDiscordUsers(), 20000);
     setInterval(() => void scanAndBanCustomBanlistDiscordUsers(), 2 * 60 * 1000);
@@ -1822,6 +1837,13 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
   }
 
   function attachDiscordBotHandlers(targetClient: Client) {
+    registerGuildSecurityFeatures(targetClient, {
+      mainClient: client,
+      shouldHandleGuildOnClient,
+      isGuildOwnedByThisShard,
+      getGuildDiscordClient,
+      shardConfig
+    });
     targetClient.on(Events.InteractionCreate, async interaction => {
       try {
       // Interactions are delivered to the exact bot application that owns the invoked
@@ -3651,6 +3673,7 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
 
     // Existing global ban check
     if (isGlobalBanned && (selectionMode === 'both' || selectionMode === 'global')) {
+      void recordSecurityEvent(member.guild.id, 'global_ban_hit', member.id, effectiveBanReason.slice(0, 200));
       if (staffChannelId) {
         const channel = member.guild.channels.cache.get(staffChannelId) as any;
         if (channel) {
@@ -3713,6 +3736,7 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
             }
 
             if (isBlacklisted) {
+              void recordSecurityEvent(member.guild.id, 'custom_banlist_hit', member.id, String(blacklistReason || '').slice(0, 200));
               if (staffChannelId) {
                 const channel = member.guild.channels.cache.get(staffChannelId) as any;
                 if (channel) {
@@ -3757,6 +3781,7 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
 
       let localReason = '';
       if (user.reputation <= reputationThreshold) {
+        void recordSecurityEvent(member.guild.id, 'threshold_hit', member.id, `reputation ${user.reputation} <= ${reputationThreshold}`);
         localReason = `Low Reputation (${user.reputation} <= ${reputationThreshold})`;
       } else if (localWarnings >= warningThreshold) {
         localReason = `Warning Threshold Reached (${localWarnings} >= ${warningThreshold})`;

@@ -72,6 +72,7 @@ import { WebAgeVerification } from '../components/dashboard/WebAgeVerification';
 import { VRChatGroupManager } from '../components/dashboard/VRChatGroupManager';
 import BanCasesManager from '../components/dashboard/BanCasesManager';
 import GeoRulesManager from '../components/dashboard/GeoRulesManager';
+import ScamDomainsManager from '../components/dashboard/ScamDomainsManager';
 import ApiBotsManager from '../components/dashboard/ApiBotsManager';
 import TrustedCompaniesManager from '../components/dashboard/TrustedCompaniesManager';
 import { UserProfile } from '../types';
@@ -97,6 +98,36 @@ interface SearchableDiscordSelectProps {
   onRefresh?: () => void;
   placeholder?: string;
 }
+
+interface SettingsToggleProps {
+  label: string;
+  description?: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  activeText?: string;
+  inactiveText?: string;
+}
+
+// Compact toggle for the security-feature settings sections — same visual
+// language as the inline switches above, minus the repetition.
+const SettingsToggle: React.FC<SettingsToggleProps> = ({ label, description, checked, onChange, activeText = 'Enabled', inactiveText = 'Disabled' }) => (
+  <div className="space-y-2">
+    <label className="block font-mono text-[10px] uppercase font-bold text-zinc-500">{label}</label>
+    <label className="relative inline-flex items-center cursor-pointer">
+      <input
+        type="checkbox"
+        checked={!!checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="sr-only peer"
+      />
+      <div className="w-11 h-6 bg-zinc-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
+      <span className="ml-3 font-mono text-xs text-zinc-600 uppercase font-semibold">
+        {checked ? activeText : inactiveText}
+      </span>
+    </label>
+    {description && <p className="text-[10px] text-zinc-400 font-serif leading-tight">{description}</p>}
+  </div>
+);
 
 const SearchableDiscordSelect: React.FC<SearchableDiscordSelectProps> = ({
   label,
@@ -400,7 +431,7 @@ export default function Dashboard() {
   const [isDeletingGuild, setIsDeletingGuild] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showCustomBotToken, setShowCustomBotToken] = useState(false);
-  const [view, setView] = useState<'profile' | 'platforms' | 'verify' | 'guilds' | 'admin' | 'bans' | 'lookup' | 'verifications' | 'developers' | 'apikeys' | 'settings' | 'banlists' | 'cases' | 'link' | 'georules' | 'apibots' | 'trustedcompanies'>('profile');
+  const [view, setView] = useState<'profile' | 'platforms' | 'verify' | 'guilds' | 'admin' | 'bans' | 'lookup' | 'verifications' | 'developers' | 'apikeys' | 'settings' | 'banlists' | 'cases' | 'link' | 'georules' | 'apibots' | 'trustedcompanies' | 'scamdomains'>('profile');
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [dashboardPassword, setDashboardPassword] = useState('');
   const [dashboardPasswordConfirm, setDashboardPasswordConfirm] = useState('');
@@ -560,6 +591,7 @@ export default function Dashboard() {
   // Discord Channels & Roles for Guild Config
   const [guildChannels, setGuildChannels] = useState<Array<{ id: string; name: string; type: number; parentName?: string }>>([]);
   const [guildRoles, setGuildRoles] = useState<Array<{ id: string; name: string; color: string; position: number }>>([]);
+  const [securityScore, setSecurityScore] = useState<{ score: number; maxScore: number; grade: string; recommendations: Array<{ key: string; label: string; points: number; recommendation: string }> } | null>(null);
   const [isLoadingDiscordData, setIsLoadingDiscordData] = useState<boolean>(false);
   const [discordDataError, setDiscordDataError] = useState<string | null>(null);
 
@@ -571,6 +603,10 @@ export default function Dashboard() {
       const res = await fetch(`/api/user/guilds/${guildId}/discord-data`, {
         headers: { Authorization: `Bearer ${token}` }
       });
+      // Security health score loads in parallel — never blocks channel/role data.
+      fetch(`/api/user/guilds/${guildId}/security-score`, {
+        headers: { Authorization: `Bearer ${token}` }
+      }).then(r => r.ok ? r.json() : null).then(data => { if (data?.grade) setSecurityScore(data); }).catch(() => null);
       if (res.ok) {
         const data = await res.json();
         setGuildChannels(data.channels || []);
@@ -2773,6 +2809,7 @@ export default function Dashboard() {
                   : view === 'verifications' ? 'Verification Queue'
                   : view === 'developers' ? 'Developer API'
                   : view === 'georules' ? 'Geo Compliance & Age Rules'
+                  : view === 'scamdomains' ? 'Scam Domain Intelligence'
                   : view === 'apibots' ? 'Certified API Partner Bots'
                   : view === 'trustedcompanies' ? 'Trusted Partner Companies'
                   : 'System Settings'}
@@ -2959,6 +2996,13 @@ export default function Dashboard() {
                         >
                           <Globe className="w-4 h-4 text-emerald-400 shrink-0" />
                           <span className="truncate">Geo & Age Rules</span>
+                        </button>
+                        <button
+                          onClick={() => { setView('scamdomains'); setSelectedGuild(null); setMobileMenuOpen(false); }}
+                          className={`flex items-center gap-2 p-2.5 rounded-xl border text-left ${view === 'scamdomains' ? 'bg-indigo-600/20 border-indigo-500 text-white' : 'bg-zinc-800/40 border-zinc-800 text-zinc-300'}`}
+                        >
+                          <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+                          <span className="truncate">Scam Domains</span>
                         </button>
                         <button
                           onClick={() => { setView('apibots'); setSelectedGuild(null); setMobileMenuOpen(false); }}
@@ -3288,6 +3332,21 @@ export default function Dashboard() {
                         <div className="flex items-center gap-2.5 min-w-0">
                           <Globe className={`w-4 h-4 shrink-0 ${view === 'georules' && !selectedGuild ? 'text-white' : 'text-emerald-400'}`} />
                           {!sidebarCollapsed && <span className="truncate">Geo & Age Rules</span>}
+                        </div>
+                      </button>
+
+                      <button
+                        onClick={() => { setView('scamdomains'); setSelectedGuild(null); }}
+                        title="Scam Domains"
+                        className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3'} py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                          view === 'scamdomains' && !selectedGuild
+                            ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/25'
+                            : 'text-zinc-300 hover:bg-zinc-800/80 hover:text-white'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <ShieldAlert className={`w-4 h-4 shrink-0 ${view === 'scamdomains' && !selectedGuild ? 'text-white' : 'text-rose-400'}`} />
+                          {!sidebarCollapsed && <span className="truncate">Scam Domains</span>}
                         </div>
                       </button>
 
@@ -4957,6 +5016,16 @@ export default function Dashboard() {
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                           Shard #{selectedGuild.shardId ?? 0}
                         </span>
+                        {securityScore && (
+                          <span className={`px-2.5 py-0.5 rounded-lg border font-mono text-[10px] font-bold uppercase flex items-center gap-1.5 ${
+                            securityScore.grade === 'A' ? 'bg-emerald-50 border-emerald-200 text-emerald-700' :
+                            securityScore.grade === 'B' ? 'bg-lime-50 border-lime-200 text-lime-700' :
+                            securityScore.grade === 'C' ? 'bg-amber-50 border-amber-200 text-amber-700' :
+                            'bg-rose-50 border-rose-200 text-rose-700'
+                          }`} title={securityScore.recommendations.map(r => `+${r.points} ${r.label}: ${r.recommendation}`).join('\n') || 'All security features configured'}>
+                            🛡️ Security {securityScore.grade} · {securityScore.score}/{securityScore.maxScore}
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-3 flex-wrap mt-1">
                         <p className="text-xs text-zinc-500 font-mono">Node ID: {selectedGuild.id}</p>
@@ -4980,6 +5049,219 @@ export default function Dashboard() {
                   </div>
 
                   <form onSubmit={handleSaveGuildSettings} className="space-y-8">
+                    {/* SECTION: SERVER SECURITY SUITE */}
+                    <div className="space-y-4">
+                      <div className="flex items-center gap-2 border-b border-zinc-100 pb-2">
+                        <span className="w-2.5 h-2.5 bg-rose-500 rounded-full"></span>
+                        <h4 className="text-xs font-black uppercase text-zinc-800 tracking-wider">Server Security Suite</h4>
+                      </div>
+
+                      {/* Raid detection */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        <SettingsToggle
+                          label="Raid Detection + Lockdown"
+                          checked={!!editingGuildSettings.raidDetectionEnabled}
+                          onChange={(v) => setEditingGuildSettings({ ...editingGuildSettings, raidDetectionEnabled: v })}
+                          description="Detects join waves. On trigger, pauses invites, maxes verification level, and alerts staff."
+                        />
+                        {editingGuildSettings.raidDetectionEnabled && (
+                          <>
+                            <div className="space-y-2">
+                              <label className="block font-mono text-[10px] uppercase font-bold text-zinc-500">Raid Trigger (joins / seconds)</label>
+                              <div className="flex gap-2">
+                                <input
+                                  type="number" min={2} max={50}
+                                  value={editingGuildSettings.raidJoinThreshold ?? 8}
+                                  onChange={(e) => setEditingGuildSettings({ ...editingGuildSettings, raidJoinThreshold: parseInt(e.target.value) || 8 })}
+                                  className="w-20 bg-zinc-50 border-2 border-zinc-200 rounded-xl p-3 font-mono text-xs focus:outline-none focus:border-indigo-500"
+                                />
+                                <span className="self-center font-mono text-xs text-zinc-400">joins in</span>
+                                <input
+                                  type="number" min={5} max={300}
+                                  value={editingGuildSettings.raidJoinWindowSeconds ?? 30}
+                                  onChange={(e) => setEditingGuildSettings({ ...editingGuildSettings, raidJoinWindowSeconds: parseInt(e.target.value) || 30 })}
+                                  className="w-20 bg-zinc-50 border-2 border-zinc-200 rounded-xl p-3 font-mono text-xs focus:outline-none focus:border-indigo-500"
+                                />
+                                <span className="self-center font-mono text-xs text-zinc-400">sec</span>
+                              </div>
+                            </div>
+                            <div className="space-y-2">
+                              <label className="block font-mono text-[10px] uppercase font-bold text-zinc-500">Raid Response</label>
+                              <select
+                                value={editingGuildSettings.raidAction || 'lockdown'}
+                                onChange={(e) => setEditingGuildSettings({ ...editingGuildSettings, raidAction: e.target.value })}
+                                className="w-full bg-zinc-50 border-2 border-zinc-200 rounded-xl p-3 font-mono text-xs focus:outline-none focus:border-indigo-500 focus:bg-white transition-all"
+                              >
+                                <option value="lockdown">Auto-lockdown server</option>
+                                <option value="alert">Alert staff only</option>
+                              </select>
+                              <SettingsToggle
+                                label="Kick raid-wave joiners"
+                                checked={!!editingGuildSettings.raidKickNewMembers}
+                                onChange={(v) => setEditingGuildSettings({ ...editingGuildSettings, raidKickNewMembers: v })}
+                                activeText="Auto-kick"
+                                inactiveText="Manual"
+                                description="Kicks everyone who joined inside the raid window. Trusted users are never kicked."
+                              />
+                              {editingGuildSettings.raidAction !== 'alert' && (
+                                <div className="space-y-1">
+                                  <label className="block font-mono text-[10px] uppercase font-bold text-zinc-500">Lockdown minutes</label>
+                                  <input
+                                    type="number" min={5} max={1440}
+                                    value={editingGuildSettings.raidLockdownMinutes ?? 30}
+                                    onChange={(e) => setEditingGuildSettings({ ...editingGuildSettings, raidLockdownMinutes: parseInt(e.target.value) || 30 })}
+                                    className="w-24 bg-zinc-50 border-2 border-zinc-200 rounded-xl p-3 font-mono text-xs focus:outline-none focus:border-indigo-500"
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </div>
+
+                      {/* Anti-nuke */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 border-t border-zinc-100 pt-4">
+                        <SettingsToggle
+                          label="Anti-Nuke Monitoring"
+                          checked={!!editingGuildSettings.antiNukeEnabled}
+                          onChange={(v) => setEditingGuildSettings({ ...editingGuildSettings, antiNukeEnabled: v })}
+                          description="Watches audit logs for mass channel/role deletion or mass bans by one actor."
+                        />
+                        {editingGuildSettings.antiNukeEnabled && (
+                          <>
+                            <div className="space-y-2">
+                              <label className="block font-mono text-[10px] uppercase font-bold text-zinc-500">Trigger (actions / seconds)</label>
+                              <div className="flex gap-2">
+                                <input
+                                  type="number" min={2} max={30}
+                                  value={editingGuildSettings.antiNukeThreshold ?? 5}
+                                  onChange={(e) => setEditingGuildSettings({ ...editingGuildSettings, antiNukeThreshold: parseInt(e.target.value) || 5 })}
+                                  className="w-20 bg-zinc-50 border-2 border-zinc-200 rounded-xl p-3 font-mono text-xs focus:outline-none focus:border-indigo-500"
+                                />
+                                <span className="self-center font-mono text-xs text-zinc-400">in</span>
+                                <input
+                                  type="number" min={10} max={600}
+                                  value={editingGuildSettings.antiNukeWindowSeconds ?? 60}
+                                  onChange={(e) => setEditingGuildSettings({ ...editingGuildSettings, antiNukeWindowSeconds: parseInt(e.target.value) || 60 })}
+                                  className="w-20 bg-zinc-50 border-2 border-zinc-200 rounded-xl p-3 font-mono text-xs focus:outline-none focus:border-indigo-500"
+                                />
+                                <span className="self-center font-mono text-xs text-zinc-400">sec</span>
+                              </div>
+                            </div>
+                            <div className="space-y-2">
+                              <label className="block font-mono text-[10px] uppercase font-bold text-zinc-500">Anti-Nuke Response</label>
+                              <select
+                                value={editingGuildSettings.antiNukeAction || 'alert'}
+                                onChange={(e) => setEditingGuildSettings({ ...editingGuildSettings, antiNukeAction: e.target.value })}
+                                className="w-full bg-zinc-50 border-2 border-zinc-200 rounded-xl p-3 font-mono text-xs focus:outline-none focus:border-indigo-500 focus:bg-white transition-all"
+                              >
+                                <option value="alert">Alert staff only</option>
+                                <option value="strip">Strip actor's roles</option>
+                              </select>
+                              <p className="text-[10px] text-zinc-400 font-serif leading-tight">Server owner and the bot are immune. Use /backup restore to undo damage.</p>
+                            </div>
+                          </>
+                        )}
+                      </div>
+
+                      {/* Scam links */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 border-t border-zinc-100 pt-4">
+                        <SettingsToggle
+                          label="Scam Link Protection"
+                          checked={!!editingGuildSettings.scamLinkProtectionEnabled}
+                          onChange={(v) => setEditingGuildSettings({ ...editingGuildSettings, scamLinkProtectionEnabled: v })}
+                          description="Blocks domains flagged across the BeSafe network. When one network guild reports a scam domain, every protected guild blocks it."
+                        />
+                        {editingGuildSettings.scamLinkProtectionEnabled && (
+                          <div className="space-y-2">
+                            <label className="block font-mono text-[10px] uppercase font-bold text-zinc-500">Enforcement</label>
+                            <select
+                              value={editingGuildSettings.scamLinkAction || 'delete'}
+                              onChange={(e) => setEditingGuildSettings({ ...editingGuildSettings, scamLinkAction: e.target.value })}
+                              className="w-full bg-zinc-50 border-2 border-zinc-200 rounded-xl p-3 font-mono text-xs focus:outline-none focus:border-indigo-500 focus:bg-white transition-all"
+                            >
+                              <option value="delete">Delete message only</option>
+                              <option value="timeout">Delete + 1h timeout</option>
+                              <option value="kick">Delete + kick</option>
+                            </select>
+                            <p className="text-[10px] text-zinc-400 font-serif leading-tight">Members with Manage Messages are exempt (staff often need to post links for review).</p>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Fresh account policy */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 border-t border-zinc-100 pt-4">
+                        <div className="space-y-2">
+                          <label className="block font-mono text-[10px] uppercase font-bold text-zinc-500">Minimum Account Age (days, 0 = off)</label>
+                          <input
+                            type="number" min={0} max={365}
+                            value={editingGuildSettings.minAccountAgeDays ?? 0}
+                            onChange={(e) => setEditingGuildSettings({ ...editingGuildSettings, minAccountAgeDays: parseInt(e.target.value) || 0 })}
+                            className="w-24 bg-zinc-50 border-2 border-zinc-200 rounded-xl p-3 font-mono text-xs focus:outline-none focus:border-indigo-500"
+                          />
+                          <p className="text-[10px] text-zinc-400 font-serif leading-tight">Throwaway alts are a raider's first tool. 7-30 days blocks most drive-by attacks.</p>
+                        </div>
+                        {(editingGuildSettings.minAccountAgeDays ?? 0) > 0 && (
+                          <>
+                            <div className="space-y-2">
+                              <label className="block font-mono text-[10px] uppercase font-bold text-zinc-500">Fresh Account Action</label>
+                              <select
+                                value={editingGuildSettings.altAccountAction || 'alert'}
+                                onChange={(e) => setEditingGuildSettings({ ...editingGuildSettings, altAccountAction: e.target.value })}
+                                className="w-full bg-zinc-50 border-2 border-zinc-200 rounded-xl p-3 font-mono text-xs focus:outline-none focus:border-indigo-500 focus:bg-white transition-all"
+                              >
+                                <option value="alert">Alert staff</option>
+                                <option value="quarantine">Apply quarantine role</option>
+                                <option value="kick">Kick</option>
+                              </select>
+                            </div>
+                            {editingGuildSettings.altAccountAction === 'quarantine' && (
+                              <SearchableDiscordSelect
+                                label="Quarantine Role"
+                                value={editingGuildSettings.quarantineRoleId || ''}
+                                onChange={(val) => setEditingGuildSettings({ ...editingGuildSettings, quarantineRoleId: val })}
+                                options={guildRoles.map(r => ({ id: r.id, name: r.name, color: r.color }))}
+                                type="role"
+                                isLoading={isLoadingDiscordData}
+                                error={discordDataError}
+                                onRefresh={() => selectedGuild && fetchDiscordDataForGuild(selectedGuild.id)}
+                                placeholder="Select quarantine role..."
+                              />
+                            )}
+                          </>
+                        )}
+                      </div>
+
+                      {/* Modmail + digest */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 border-t border-zinc-100 pt-4">
+                        <SettingsToggle
+                          label="Modmail Staff Threads"
+                          checked={!!editingGuildSettings.modmailEnabled}
+                          onChange={(v) => setEditingGuildSettings({ ...editingGuildSettings, modmailEnabled: v })}
+                          description="Members DM the bot; messages relay into private staff threads. Staff reply in-thread, users get the reply in DM."
+                        />
+                        {editingGuildSettings.modmailEnabled && (
+                          <SearchableDiscordSelect
+                            label="Modmail Parent Channel"
+                            value={editingGuildSettings.modmailChannelId || ''}
+                            onChange={(val) => setEditingGuildSettings({ ...editingGuildSettings, modmailChannelId: val })}
+                            options={guildChannels.map(c => ({ id: c.id, name: c.name, subtext: c.parentName ? `Category: ${c.parentName}` : undefined }))}
+                            type="channel"
+                            isLoading={isLoadingDiscordData}
+                            error={discordDataError}
+                            onRefresh={() => selectedGuild && fetchDiscordDataForGuild(selectedGuild.id)}
+                            placeholder="Defaults to staff channel..."
+                          />
+                        )}
+                        <SettingsToggle
+                          label="Weekly Security Digest"
+                          checked={!!editingGuildSettings.securityDigestEnabled}
+                          onChange={(v) => setEditingGuildSettings({ ...editingGuildSettings, securityDigestEnabled: v })}
+                          description="Every week staff get a summary: raids blocked, scam links removed, evasions caught, join-gate hits."
+                        />
+                      </div>
+                    </div>
+
                     {/* SECTION 1: VRCHAT GROUP bot INTEGRATION */}
                     <div className="space-y-4">
                       <div className="flex items-center gap-2 border-b border-zinc-100 pb-2">
@@ -5070,6 +5352,34 @@ export default function Dashboard() {
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2 border-t border-zinc-100">
+                        <div className="space-y-2">
+                          <label className="block font-mono text-[10px] uppercase font-bold text-zinc-500">Join-Request Automation</label>
+                          <label className="relative inline-flex items-center cursor-pointer">
+                            <input 
+                              type="checkbox" 
+                              checked={!!editingGuildSettings.vrchatAutoAcceptJoinRequests}
+                              onChange={(e) => setEditingGuildSettings({ ...editingGuildSettings, vrchatAutoAcceptJoinRequests: e.target.checked })}
+                              className="sr-only peer"
+                            />
+                            <div className="w-11 h-6 bg-zinc-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
+                            <span className="ml-3 font-mono text-xs text-zinc-600 uppercase font-semibold">
+                              {editingGuildSettings.vrchatAutoAcceptJoinRequests ? 'Enabled' : 'Disabled'}
+                            </span>
+                          </label>
+                          <p className="text-[10px] text-zinc-400 font-serif leading-tight">Auto-accepts VRChat group join requests. Banned users are always denied.</p>
+                          {editingGuildSettings.vrchatAutoAcceptJoinRequests && (
+                            <label className="flex items-center gap-2 pt-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={editingGuildSettings.vrchatAutoAcceptRequireVerified !== false}
+                                onChange={(e) => setEditingGuildSettings({ ...editingGuildSettings, vrchatAutoAcceptRequireVerified: e.target.checked })}
+                                className="w-3.5 h-3.5 accent-indigo-600"
+                              />
+                              <span className="font-mono text-[10px] text-zinc-500 uppercase font-semibold">Require age verification to accept</span>
+                            </label>
+                          )}
+                        </div>
+
                         <div className="space-y-2">
                           <label className="block font-mono text-[10px] uppercase font-bold text-zinc-500">Mutuals Background Check</label>
                           <label className="relative inline-flex items-center cursor-pointer">
@@ -7611,6 +7921,11 @@ export default function Dashboard() {
           {/* VIEW: GEO COMPLIANCE & AGE RULES */}
           {(role === 'admin' || role === 'moderator') && view === 'georules' && !selectedGuild && (
             <GeoRulesManager token={localStorage.getItem('gg_token') || localStorage.getItem('adminToken') || undefined} />
+          )}
+
+          {/* VIEW: SCAM DOMAIN INTELLIGENCE (ADMIN) */}
+          {(role === 'admin' || role === 'moderator') && view === 'scamdomains' && !selectedGuild && (
+            <ScamDomainsManager token={localStorage.getItem('gg_token') || localStorage.getItem('adminToken') || undefined} />
           )}
 
           {/* VIEW: CERTIFIED API PARTNER BOTS (ADMIN) */}

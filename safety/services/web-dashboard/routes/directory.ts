@@ -1,5 +1,5 @@
 import express from 'express';
-import { toHttpUrlOrEmpty } from '../../shared/models';
+import { toHttpUrlOrEmpty, MaliciousDomain } from '../../shared/models';
 import { serviceClient } from '../service-client';
 import path from 'path';
 import fs from 'fs';
@@ -840,6 +840,66 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
       }
     } catch (e: any) {
       return res.status(500).json({ error: 'Failed to reset geo rule: ' + (e?.message || 'Server error') });
+    }
+  });
+
+  // --- Network scam domain intelligence (feeds the bot's link defense) ---
+
+  app.get('/api/admin/scam-domains', authenticateToken, isModOrAdmin, async (_req: any, res: any) => {
+    try {
+      const domains = await MaliciousDomain.find().sort({ createdAt: -1 }).lean();
+      res.json({ success: true, count: domains.length, domains });
+    } catch (e: any) {
+      res.status(500).json({ error: 'Failed to fetch scam domains' });
+    }
+  });
+
+  app.post('/api/admin/scam-domains', authenticateToken, isModOrAdmin, async (req: any, res: any) => {
+    try {
+      let { domain, reason } = req.body || {};
+      if (!domain || typeof domain !== 'string') {
+        return res.status(400).json({ error: 'domain is required (e.g. scam-example.com)' });
+      }
+      // Normalize: strip protocol, path, www, lowercase — matching is host-based.
+      domain = domain.trim().toLowerCase()
+        .replace(/^https?:\/\//, '')
+        .replace(/^www\./, '')
+        .split('/')[0]
+        .split('?')[0];
+      if (!/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/.test(domain)) {
+        return res.status(400).json({ error: 'Invalid domain format' });
+      }
+      const doc = await MaliciousDomain.findOneAndUpdate(
+        { domain },
+        { $set: { reason: String(reason || ''), addedBy: req.user?.username || 'admin' } },
+        { upsert: true, new: true }
+      );
+      await new Log({
+        action: 'SCAM_DOMAIN_ADDED',
+        adminId: req.user?.username || 'admin',
+        targetId: domain,
+        details: `Scam domain ${domain} added to network blocklist. ${reason ? `Reason: ${reason}` : ''}`
+      }).save().catch(() => null);
+      res.json({ success: true, domain: doc });
+    } catch (e: any) {
+      res.status(500).json({ error: 'Failed to add scam domain' });
+    }
+  });
+
+  app.delete('/api/admin/scam-domains/:domain', authenticateToken, isModOrAdmin, async (req: any, res: any) => {
+    try {
+      const domain = String(req.params.domain || '').trim().toLowerCase();
+      const result = await MaliciousDomain.deleteOne({ domain });
+      if (!result.deletedCount) return res.status(404).json({ error: 'Domain not found' });
+      await new Log({
+        action: 'SCAM_DOMAIN_REMOVED',
+        adminId: req.user?.username || 'admin',
+        targetId: domain,
+        details: `Scam domain ${domain} removed from network blocklist.`
+      }).save().catch(() => null);
+      res.json({ success: true, message: `${domain} removed` });
+    } catch (e: any) {
+      res.status(500).json({ error: 'Failed to remove scam domain' });
     }
   });
 
