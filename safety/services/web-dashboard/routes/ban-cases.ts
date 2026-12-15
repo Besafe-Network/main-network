@@ -116,8 +116,44 @@ export function registerBanCasesRoutes(app: express.Express, context: any) {
         ];
       }
 
-      const cases = await BanCase.find(filter).sort({ createdAt: -1 }).limit(200).lean();
-      res.json(cases);
+      // Paginated — the dashboard renders max 50 cases per page. Skip/limit is
+      // fine here: admin-facing, bounded data, shallow pages in practice.
+      const page = Math.max(1, parseInt(String(req.query.page)) || 1);
+      const limit = Math.min(Math.max(1, parseInt(String(req.query.limit)) || 50), 50);
+      const [cases, total, activeCount, liftedCount, accountAgg] = await Promise.all([
+        BanCase.find(filter)
+          .sort({ createdAt: -1 })
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .lean(),
+        BanCase.countDocuments(filter),
+        // Status/account aggregates cover the whole filtered set, not just the
+        // page, so the dashboard stat cards stay truthful while paginating.
+        BanCase.countDocuments({ ...filter, status: 'active' }),
+        BanCase.countDocuments({ ...filter, status: 'lifted' }),
+        BanCase.aggregate([
+          { $match: filter },
+          { $group: {
+              _id: null,
+              discord: { $sum: { $size: { $ifNull: ['$discordAccounts', []] } } },
+              vrchat: { $sum: { $size: { $ifNull: ['$vrchatAccounts', []] } } },
+          } },
+        ]),
+      ]);
+      res.json({
+        cases,
+        total,
+        page,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+        limit,
+        stats: {
+          total,
+          active: activeCount,
+          lifted: liftedCount,
+          discordAccounts: accountAgg?.[0]?.discord || 0,
+          vrchatAccounts: accountAgg?.[0]?.vrchat || 0,
+        },
+      });
     } catch (e: any) {
       console.error('Failed to fetch ban cases:', e);
       res.status(500).json({ error: 'Failed to fetch ban cases' });
