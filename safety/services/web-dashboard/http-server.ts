@@ -150,6 +150,9 @@ export async function startDashboardHttpServer(app: express.Express, context: an
       let html = fs.readFileSync(indexPath, 'utf8');
       if (vite) html = await vite.transformIndexHtml(req.originalUrl, html);
       html = html.replace(/<title>[^]*?<\/title>/i, tags);
+      // Never let the shell be heuristically cached — after a redeploy it must
+      // revalidate, or the browser keeps requesting asset hashes that no longer exist.
+      res.setHeader('Cache-Control', 'no-cache');
       res.status(200).type('html').send(html);
     } catch (error) {
       console.error('[Dashboard Metadata] Failed to render metadata:', error);
@@ -161,8 +164,29 @@ export async function startDashboardHttpServer(app: express.Express, context: an
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => res.sendFile(path.join(distPath, 'index.html')));
+    // Cache policy for a hashed-asset SPA:
+    //  - /assets/* files are content-hashed and may be cached forever.
+    //  - index.html and every page route must revalidate every load, or a
+    //    redeploy leaves browsers holding a shell that points at deleted hashes.
+    //  - A missing asset must 404. Falling through to the SPA shell serves HTML
+    //    with a text/html type, which nosniff browsers reject as a stylesheet —
+    //    the page then renders completely unstyled instead of just missing a file.
+    app.use(express.static(distPath, {
+      setHeaders: (res, filePath) => {
+        if (/[\/]assets[\/]/.test(filePath)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      },
+    }));
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/assets/')) {
+        return res.status(404).type('text/plain').send('Not found');
+      }
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
   }
 
   const httpServer = createServer(app);
