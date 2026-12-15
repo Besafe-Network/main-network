@@ -1588,6 +1588,19 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
           console.error('Failed to send DM to user:', request.userId);
         }
 
+        // Email the user their outcome — API-submitted verifications carry an
+        // email address specifically so users learn the decision without
+        // polling. Non-blocking: SMTP trouble must never fail the review action.
+        if ((request as any).email && (status === 'approved' || status === 'rejected')) {
+          try {
+            const emailData = EmailTemplates.getVerificationOutcomeEmail(status, adminNotes);
+            void sendMail((request as any).email, emailData.subject, emailData.text, emailData.html)
+              .catch((e) => console.error('Failed to send verification outcome email:', e));
+          } catch (e) {
+            console.error('Failed to prepare verification outcome email:', e);
+          }
+        }
+
         // Send Enterprise Webhook notification if request was submitted with a callbackUrl or linked email
         if ((request as any).callbackUrl || (request as any).email) {
           const cbUrl = (request as any).callbackUrl;

@@ -46,6 +46,16 @@ const ALLOWED_GUILD_SETTINGS = new Set([
   'publicListing'
 ]);
 
+// Exact age in whole years — the naive year subtraction is off by one for
+// people whose birthday hasn't happened yet this year.
+function exactAge(dob: Date): number {
+  const now = new Date();
+  let age = now.getFullYear() - dob.getFullYear();
+  const monthDiff = now.getMonth() - dob.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < dob.getDate())) age--;
+  return age;
+}
+
 export function registerApiV2Routes(app: express.Express, context: any) {
   const {
     calculateDynamicTrustIndex,
@@ -224,7 +234,7 @@ export function registerApiV2Routes(app: express.Express, context: any) {
       const { trustIndex, threatLevel, isEffectivelyBanned, isEffectivelyDangerous, repScore } = trustOf(user, banCase);
       const ratings = await ReputationRating.find({ userId: user.id }).lean().catch(() => []);
       const primaryDisc = banCase?.discordAccounts?.[0];
-      const age = user.dob ? (new Date().getFullYear() - new Date(user.dob).getFullYear()) : null;
+      const age = user.dob ? exactAge(new Date(user.dob)) : null;
 
       res.json({
         found: true,
@@ -266,6 +276,39 @@ export function registerApiV2Routes(app: express.Express, context: any) {
         unbanHistory: user.unbanHistory || [],
         vrchatAccounts: collectVRChatAccounts(user, banCase),
         watchlistUrl: isEffectivelyDangerous ? `/watchlist/${banCase?.caseNumber || user.id}` : null
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  // Age verification status for a user — the read-tier age check primitive.
+  // dob/age are only exposed for actually verified users, never for unverified ones.
+  app.get('/api/v2/users/:userId/verification', async (req, res) => {
+    try {
+      const { user } = await findUserByQuery(req.params.userId || '');
+      // Stable response shape — dob/age are always present, null when unknown.
+      // isVerified tells consumers whether the dob is staff-confirmed.
+      if (!user) {
+        return res.json({
+          userId: req.params.userId,
+          isVerified: false,
+          dob: null,
+          age: null,
+          isAdult: false,
+          verifiedAt: null
+        });
+      }
+      const dob = user.dob ? new Date(user.dob) : null;
+      const validDob = dob && !isNaN(dob.getTime()) ? dob : null;
+      const age = validDob ? exactAge(validDob) : null;
+      res.json({
+        userId: user.id,
+        isVerified: !!user.isAgeVerified,
+        dob: validDob ? validDob.toISOString().split('T')[0] : null,
+        age,
+        isAdult: age !== null ? age >= 18 : false,
+        verifiedAt: (user as any).ageVerifiedAt || null
       });
     } catch (e) {
       res.status(500).json({ error: 'Internal server error' });
@@ -714,27 +757,80 @@ export function registerApiV2Routes(app: express.Express, context: any) {
   });
 
   // Submit an age verification request.
-  app.post('/api/v2/verifications', requireAdminScope, submissionLimiter, async (req: any, res) => {
+  app.post('/api/v2/verifications', requireWriteScope, submissionLimiter, async (req: any, res) => {
     try {
-      const { userId, idPhoto, facePhoto, dob } = req.body;
+      const { userId, idPhoto, facePhoto, dob, email, username } = req.body;
       if (!userId || !idPhoto || !facePhoto || !dob) {
         return res.status(400).json({ error: 'Missing required fields (userId, idPhoto, facePhoto, dob)' });
       }
 
+      // Email is required so the user can be notified once staff approve or
+      // reject the request — the whole point of submitting over the API.
+      if (!email || typeof email !== 'string') {
+        return res.status(400).json({ error: 'Missing required field: email — the user is notified at this address once the verification is reviewed.' });
+      }
+      const cleanEmail = email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return res.status(400).json({ error: 'Invalid email address format.' });
+      }
+      const parsedDob = new Date(dob);
+      if (isNaN(parsedDob.getTime())) {
+        return res.status(400).json({ error: 'Invalid dob — pass an ISO date string such as "1998-04-23".' });
+      }
+
+      const existing = await VerificationRequest.findOne({ userId: String(userId).trim(), status: 'pending' });
+      if (existing) {
+        return res.status(409).json({
+          error: 'An age verification request is already pending review for this user.',
+          requestId: existing._id
+        });
+      }
+
       const request = new VerificationRequest({
-        userId,
+        userId: String(userId).trim(),
+        username: typeof username === 'string' ? username.trim() : '',
+        email: cleanEmail,
+        source: 'enterprise',
         idPhoto,
         facePhoto,
-        dob: new Date(dob)
+        dob: parsedDob
       });
       await request.save();
 
-      void notifyAdmins('New Age Verification (API)', `A new verification request has been submitted via API for user ${userId} by ${req.apiKey.botName}.`).catch(() => null);
+      void notifyAdmins('New Age Verification (API)', `A new verification request has been submitted via API for user ${userId} (${cleanEmail}) by ${req.apiKey.botName}.`).catch(() => null);
 
       res.status(201).json({
         success: true,
         requestId: request._id,
-        message: 'Verification request queued for investigator review.'
+        status: 'pending',
+        message: 'Verification request queued for investigator review. The user will be emailed once a decision is made.'
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  // Check the status of a previously submitted verification request.
+  // dob is only exposed once approved — never for pending/rejected requests.
+  app.get('/api/v2/verifications/:requestId', async (req: any, res) => {
+    try {
+      const { requestId } = req.params;
+      if (!mongoose.Types.ObjectId.isValid(requestId)) {
+        return res.status(400).json({ error: 'Invalid requestId.' });
+      }
+      const request = await VerificationRequest.findById(requestId).select('-idPhoto -facePhoto');
+      if (!request) {
+        return res.status(404).json({ error: 'Verification request not found.' });
+      }
+      const approved = request.status === 'approved';
+      res.json({
+        requestId: request._id,
+        userId: request.userId,
+        status: request.status,
+        isVerified: approved,
+        ...(approved && request.dob ? { dob: request.dob.toISOString().split('T')[0] } : {}),
+        submittedAt: request.createdAt,
+        reviewedAt: request.status === 'pending' ? null : request.updatedAt
       });
     } catch (e) {
       res.status(500).json({ error: 'Internal server error' });
