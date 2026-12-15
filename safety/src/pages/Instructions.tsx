@@ -329,6 +329,96 @@ export default function Instructions() {
           </div>
         </div>
 
+        {/* Active Defense Suite Section */}
+        <div className="space-y-6">
+          <div className="flex items-center gap-3">
+            <ShieldCheck className="w-6 h-6 text-rose-600" />
+            <h2 className="text-3xl font-bold uppercase tracking-tighter">Active Defense Suite</h2>
+          </div>
+
+          <div className="border-2 border-[#141414] bg-white p-8 space-y-6 shadow-[4px_4px_0px_0px_rgba(20,20,20,1)]">
+            <p className="font-mono text-xs opacity-70 leading-relaxed">
+              Ban enforcement handles known threats. The defense suite handles attacks in progress: raids, scam campaigns, ban evasion, rogue staff, and throwaway alts. Everything is configured per-server in <strong>Dashboard → Configure Node → Server Security Suite</strong> and defaults to off — enable what fits your community.
+            </p>
+
+            <div className="border-l-4 border-rose-500 bg-rose-50 p-4 space-y-2">
+              <span className="font-mono font-bold text-xs uppercase text-rose-700">Required Bot Permissions</span>
+              <ul className="font-mono text-[11px] space-y-1 opacity-80 list-disc list-inside">
+                <li><strong>Manage Server</strong> — raid lockdown (verification level + invite pause)</li>
+                <li><strong>View Audit Log</strong> — anti-nuke actor attribution (silent without it)</li>
+                <li><strong>Manage Messages</strong> — scam link deletion</li>
+                <li><strong>Manage Roles</strong> — quarantine role + anti-nuke role strip (bot role must sit above them)</li>
+                <li><strong>Create Public Threads</strong> — modmail staff threads</li>
+                <li><strong>Kick/Ban Members</strong> — fresh-account kicks, raid-wave removal, evasion bans</li>
+              </ul>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 font-mono text-xs">
+              <div className="border border-gray-200 p-4 space-y-2 bg-gray-50">
+                <span className="font-bold text-sm uppercase text-rose-600">Raid Detection & Lockdown</span>
+                <p className="text-[11px] opacity-80 leading-relaxed">
+                  Triggers when too many joins arrive inside a time window (default: 8 joins / 30s). Lockdown pauses invites, maxes verification level, and pings staff — then restores everything when the timer ends. Enable <em>Kick raid-wave joiners</em> to remove the wave automatically. Trusted users are never kicked. Start with <em>Alert only</em> for a week to tune thresholds to your traffic, then switch to lockdown.
+                </p>
+              </div>
+
+              <div className="border border-gray-200 p-4 space-y-2 bg-gray-50">
+                <span className="font-bold text-sm uppercase text-red-600">Scam Link Protection</span>
+                <p className="text-[11px] opacity-80 leading-relaxed">
+                  Blocks domains flagged anywhere in the BeSafe network — one report protects every server. Choose enforcement: delete only, +1h timeout, or kick. Members with Manage Messages are exempt so staff can post links for review. Compromised accounts spam the same link everywhere — timeout mode is the recommended default.
+                </p>
+              </div>
+
+              <div className="border border-gray-200 p-4 space-y-2 bg-gray-50">
+                <span className="font-bold text-sm uppercase text-purple-600">Ban-Evasion Detection</span>
+                <p className="text-[11px] opacity-80 leading-relaxed">
+                  Automatic, always on when the identity link exists: a joining Discord account whose linked VRChat identity sits on an active ban case is caught even though the Discord account itself was never listed. Follows your auto-ban setting; otherwise escalates to the staff channel.
+                </p>
+              </div>
+
+              <div className="border border-gray-200 p-4 space-y-2 bg-gray-50">
+                <span className="font-bold text-sm uppercase text-orange-600">Anti-Nuke Monitoring</span>
+                <p className="text-[11px] opacity-80 leading-relaxed">
+                  Watches audit logs for mass channel/role deletion or ban storms by one actor (default: 5 actions / 60s). Response options: alert staff, or strip the actor's roles instantly. The server owner and the bot are immune. Pair with <code className="bg-gray-200 px-1">/backup create</code> snapshots — the alert message includes the restore command.
+                </p>
+              </div>
+
+              <div className="border border-gray-200 p-4 space-y-2 bg-gray-50">
+                <span className="font-bold text-sm uppercase text-amber-600">Fresh-Account Join Policy</span>
+                <p className="text-[11px] opacity-80 leading-relaxed">
+                  Minimum Discord account age in days (0 = off). Raiders ride day-old throwaways — 7 to 30 days blocks most drive-by attacks. Actions: alert staff silently, apply a quarantine role for manual vetting, or kick with a polite rejoin-later DM. Verified network users with trusted status are exempt.
+                </p>
+              </div>
+
+              <div className="border border-gray-200 p-4 space-y-2 bg-gray-50">
+                <span className="font-bold text-sm uppercase text-blue-600">Modmail Staff Threads</span>
+                <p className="text-[11px] opacity-80 leading-relaxed">
+                  Members DM the bot; each conversation opens a private thread under your modmail channel. Staff reply inside the thread — the user receives it in DM. Type <code className="bg-gray-200 px-1">!close</code> in a thread to close it and notify the user. Users sharing multiple modmail servers pick which one to contact. If no modmail channel is set, threads open in the staff channel.
+                </p>
+              </div>
+
+              <div className="border border-gray-200 p-4 space-y-2 bg-gray-50">
+                <span className="font-bold text-sm uppercase text-indigo-600">VRChat Join-Request Automation</span>
+                <p className="text-[11px] opacity-80 leading-relaxed">
+                  Found in the VRChat Integration section. Reviews group join requests every two minutes: blacklisted users are denied, everyone else is accepted. Keep <em>Require age verification</em> on for adult communities — unverified users simply stay pending for manual review instead of being rejected.
+                </p>
+              </div>
+
+              <div className="border border-gray-200 p-4 space-y-2 bg-gray-50">
+                <span className="font-bold text-sm uppercase text-teal-600">Weekly Digest & Health Score</span>
+                <p className="text-[11px] opacity-80 leading-relaxed">
+                  The digest posts a weekly defense summary to your staff channel: raids repelled, scam links blocked, evasions caught, join-gate hits. The <strong>Security Health Score</strong> badge in your node settings grades your configuration A–F — hover it for a prioritized list of exactly what to enable next.
+                </p>
+              </div>
+            </div>
+
+            <div className="border-l-4 border-blue-500 bg-blue-50 p-4">
+              <p className="font-mono text-[11px] opacity-80 leading-relaxed">
+                <strong>Recommended rollout:</strong> enable the Health Score suggestions in order — join gate and staff channel first, then scam protection and anti-nuke (passive-safe), then raid detection in alert mode. Switch raid response to lockdown and fresh-account policy once you trust the thresholds. Everything staff-facing lands in your staff/log channel, so configure that first.
+              </p>
+            </div>
+          </div>
+        </div>
+
         {/* Anti-Raid Backup & Snapshot System */}
         <div className="space-y-12">
           <div className="flex items-center gap-4 border-b border-[#141414] pb-4">

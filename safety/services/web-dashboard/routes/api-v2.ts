@@ -513,7 +513,10 @@ export function registerApiV2Routes(app: express.Express, context: any) {
 
       const caseQuery: any = { isDangerous: true };
       if (sinceDate) caseQuery.updatedAt = { $gte: sinceDate };
-      const dangerousCases = await BanCase.find(caseQuery).sort({ updatedAt: -1 }).lean();
+      const dangerousCases = await BanCase.find(caseQuery)
+        .select('caseNumber title reason dangerousNotes severity status evidenceLinks discordAccounts vrchatAccounts createdAt updatedAt')
+        .sort({ updatedAt: -1 })
+        .lean();
       const formattedCases = dangerousCases.map((c: any) => {
         const primaryDisc = c.discordAccounts?.[0];
         const primaryVRC = c.vrchatAccounts?.[0];
@@ -541,7 +544,11 @@ export function registerApiV2Routes(app: express.Express, context: any) {
       else if (severity === 'MEDIUM') query = { isSuspicious: true };
       if (sinceDate) query.updatedAt = { $gte: sinceDate };
 
-      const dangerousUsers = await User.find(query).limit(limit).sort({ updatedAt: -1 }).lean();
+      const dangerousUsers = await User.find(query)
+        .select('id username tag displayName avatarUrl vrchatUserId vrchatUsername vrchatAlts isBanned isDangerous isTrusted isAgeVerified reputation banReason dangerousNotes evidencePhotos warnings createdAt updatedAt')
+        .limit(limit)
+        .sort({ updatedAt: -1 })
+        .lean();
       const formattedUsers = dangerousUsers
         .filter((u: any) => !formattedCases.some(c =>
           c.discordAccounts?.some((d: any) => d.discordId === u.id) ||

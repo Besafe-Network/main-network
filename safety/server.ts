@@ -168,6 +168,10 @@ async function startServer() {
       await mongoose.connect(mongoUri, {
         serverSelectionTimeoutMS: 5000,
         connectTimeoutMS: 5000,
+        maxPoolSize: 20,
+        minPoolSize: 2,
+        maxIdleTimeMS: 60000,
+        socketTimeoutMS: 45000,
       });
       console.log('Connected to MongoDB');
       migratePlaintextApiKeys(ApiKey, EnterpriseEndpoint).catch(() => {});

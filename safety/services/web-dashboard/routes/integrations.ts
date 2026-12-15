@@ -1,5 +1,6 @@
 import express from 'express';
 import { escapeRegex, toHttpUrlOrEmpty } from '../../shared/models';
+import { invalidateCustomBanlistCache } from '../../shared/custom-banlist-cache';
 import { generateCodeFromAlphabet, hashSecret } from '../../shared/crypto-utils';
 import { getJwtSecret } from '../../shared/jwt-secret';
 import { serviceClient } from '../service-client';
@@ -1257,6 +1258,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       banlist.updatedAt = new Date();
 
       await banlist.save();
+      invalidateCustomBanlistCache(id);;
 
       // Enforce ban on linked guilds / VRChat in the background
       await enqueueEnforcement('custom-ban', { entry: newEntry, listId: banlist._id.toString(), listName: banlist.name }, newEntry.targetId);
@@ -1286,6 +1288,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       banlist.updatedAt = new Date();
 
       await banlist.save();
+      invalidateCustomBanlistCache(id);;
 
       // Automatically unban the user removed from custom banlist in the background
       if (entryToDelete) {
@@ -1326,6 +1329,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       );
 
       await CustomBanlist.deleteOne({ _id: id });
+      invalidateCustomBanlistCache(id);
       res.json({ message: 'Custom banlist deleted successfully' });
     } catch (e) {
       res.status(500).json({ error: 'Failed to delete custom banlist' });

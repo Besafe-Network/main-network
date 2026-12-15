@@ -8,6 +8,8 @@ import {
   Log,
   VRChatGroupMemberSnapshot,
 } from '../shared/models';
+import { fetchCustomBanlistCached } from '../shared/custom-banlist-cache';
+import { invalidateSystemConfigCache } from '../shared/system-config-cache';
 import {
   getBotForGroup,
   getVRChatAuthHeadersForBot,
@@ -76,7 +78,9 @@ export async function scanAndBanBlacklistedUsers(
       return;
     }
 
-    const activeBanCases = await BanCase.find({ status: 'active' });
+    const activeBanCases = await BanCase.find({ status: 'active' })
+      .select('vrchatAccounts caseNumber reason')
+      .lean();
     const blacklistedVRChatUserIds = new Set<string>();
 
     for (const bCase of activeBanCases) {
@@ -90,7 +94,7 @@ export async function scanAndBanBlacklistedUsers(
       }
     }
 
-    const customBanlists = await CustomBanlist.find();
+    const customBanlists = await CustomBanlist.find().lean();
     const hasCustomEntries = customBanlists.some((list) =>
       list.entries && list.entries.some((e) => e.type === 'vrchat' && e.targetId && e.targetId.trim().startsWith('usr_'))
     );
@@ -100,18 +104,50 @@ export async function scanAndBanBlacklistedUsers(
       return;
     }
 
+    // Bulk identity prefetch: one indexed $in query instead of a User.findOne
+    // per blacklisted id per group (the worst N+1 in the worker).
+    // Custom banlist VRChat entries join the keyspace — trusted immunity must
+    // apply to them exactly as it did with per-id lookups.
+    const prefetchIds = new Set<string>(blacklistedVRChatUserIds);
+    for (const list of customBanlists) {
+      for (const e of (list.entries || []) as any[]) {
+        const tid = e?.targetId?.trim?.() || '';
+        if (e?.type === 'vrchat' && tid.startsWith('usr_')) prefetchIds.add(tid);
+      }
+    }
+    const bannedIdsArr = Array.from(prefetchIds);
+    const bannedUserMap = new Map<string, any>();
+    if (bannedIdsArr.length > 0) {
+      const matchedUsers = await User.find({
+        $or: [
+          { vrchatUserId: { $in: bannedIdsArr } },
+          { 'vrchatAlts.vrchatUserId': { $in: bannedIdsArr } },
+        ],
+      }).select('id username isTrusted vrchatUserId vrchatAlts').lean();
+      for (const mu of matchedUsers) {
+        if (mu.vrchatUserId) bannedUserMap.set(mu.vrchatUserId, mu);
+        for (const alt of (mu as any).vrchatAlts || []) {
+          if (alt?.vrchatUserId) bannedUserMap.set(alt.vrchatUserId, mu);
+        }
+      }
+    }
+
     const groupIds = new Set<string>();
     if (config.vrchatGroupId && config.vrchatGroupId.trim()) {
       groupIds.add(config.vrchatGroupId.trim());
     }
 
-    const activeGuilds = await Guild.find({ 'settings.vrchatBotEnabled': true });
+    const activeGuilds = await Guild.find({ 'settings.vrchatBotEnabled': true })
+      .select('id settings')
+      .lean();
     for (const guild of activeGuilds) {
       const gId = guild.settings?.vrchatGroupId?.trim();
       if (gId) groupIds.add(gId);
     }
 
-    const userScannerGroups = await UserVRChatGroup.find({ autoBanEnabled: true });
+    const userScannerGroups = await UserVRChatGroup.find({ autoBanEnabled: true })
+      .select('groupId autoBanEnabled')
+      .lean();
     for (const ug of userScannerGroups) {
       if (ug.groupId && ug.groupId.trim()) {
         groupIds.add(ug.groupId.trim());
@@ -173,7 +209,7 @@ export async function scanAndBanBlacklistedUsers(
         const mode = g.settings?.banlistSelectionMode || 'global';
         const customId = g.settings?.customBanlistId;
         if (customId && (mode === 'both' || mode === 'custom')) {
-          const list = await CustomBanlist.findById(customId);
+          const list = await fetchCustomBanlistCached(customId);
           if (list) {
             for (const entry of list.entries) {
               if (entry.type === 'vrchat' && entry.targetId && entry.targetId.trim().startsWith('usr_')) {
@@ -191,9 +227,7 @@ export async function scanAndBanBlacklistedUsers(
 
       // Filter out trusted users
       for (const targetId of finalGroupBannedVRChatIds) {
-        const dbUser = await User.findOne({
-          $or: [{ vrchatUserId: targetId }, { 'vrchatAlts.vrchatUserId': targetId }],
-        });
+        const dbUser = bannedUserMap.get(targetId);
         if (dbUser && dbUser.isTrusted) {
           finalGroupBannedVRChatIds.delete(targetId);
           groupBanReasons.delete(targetId.toLowerCase());
@@ -210,6 +244,7 @@ export async function scanAndBanBlacklistedUsers(
 
         if (response.status === 401 && config.vrchatCookie && config.vrchatUsername && config.vrchatPassword) {
           await SystemConfig.findOneAndUpdate({ id: 'main' }, { vrchatCookie: '' });
+          invalidateSystemConfigCache();
           const freshConfig = await SystemConfig.findOne({ id: 'main' });
           if (freshConfig) {
             const fresh = await getVRChatAuthHeaders(freshConfig);
@@ -266,9 +301,7 @@ export async function scanAndBanBlacklistedUsers(
 
             if (banSuccess) {
               bannedUserIdsInGroup.add(blacklistedId.toLowerCase());
-              const dbUser = await User.findOne({
-                $or: [{ vrchatUserId: blacklistedId }, { 'vrchatAlts.vrchatUserId': blacklistedId }],
-              });
+              const dbUser = bannedUserMap.get(blacklistedId);
               const displayName = dbUser?.username || 'Unknown';
               const logTargetId = dbUser ? dbUser.id : blacklistedId;
 

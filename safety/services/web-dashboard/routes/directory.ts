@@ -1566,7 +1566,7 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
 
   app.get('/api/admin/verifications', authenticateToken, isModOrAdmin, async (req, res) => {
     try {
-      const requests = await VerificationRequest.find({ status: 'pending' }).sort({ createdAt: 1 });
+      const requests = await VerificationRequest.find({ status: 'pending' }).sort({ createdAt: 1 }).limit(200).lean();
       res.json(requests);
     } catch (error) {
       res.status(500).json({ error: 'Failed to fetch verification requests' });
