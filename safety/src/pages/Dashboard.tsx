@@ -238,10 +238,7 @@ const SearchableDiscordSelect: React.FC<SearchableDiscordSelectProps> = ({
                     style={{ backgroundColor: selectedOption.color || '#6B7280' }}
                   />
                 )}
-                <span className="font-bold text-zinc-900 truncate">{selectedOption.name}</span>
-                {selectedOption.subtext && (
-                  <span className="text-[10px] text-zinc-400 font-normal truncate">({selectedOption.subtext})</span>
-                )}
+                <span className="font-bold text-zinc-900 truncate">{selectedOption.name && selectedOption.name.trim() ? selectedOption.name : selectedOption.id}</span>
               </div>
             ) : value ? (
               <div className="flex items-center gap-2 truncate">
@@ -346,7 +343,7 @@ const SearchableDiscordSelect: React.FC<SearchableDiscordSelectProps> = ({
                           : 'hover:bg-zinc-100 text-zinc-800'
                       }`}
                     >
-                      <div className="flex items-center gap-2 truncate min-w-0">
+                      <div className="flex items-center gap-2 truncate min-w-0" title={opt.id}>
                         {type === 'channel' ? (
                           <Hash className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
                         ) : (
@@ -355,15 +352,9 @@ const SearchableDiscordSelect: React.FC<SearchableDiscordSelectProps> = ({
                             style={{ backgroundColor: opt.color || '#6B7280' }}
                           />
                         )}
-                        <span className="truncate">{opt.name}</span>
-                        {opt.subtext && (
-                          <span className="text-[10px] text-zinc-400 font-normal shrink-0">
-                            {opt.subtext}
-                          </span>
-                        )}
+                        <span className="truncate">{opt.name && opt.name.trim() ? opt.name : opt.id}</span>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-[9px] text-zinc-400 font-mono">{opt.id}</span>
                         {isSelected && <Check className="w-3.5 h-3.5 text-indigo-600 shrink-0" />}
                       </div>
                     </button>
@@ -6217,6 +6208,27 @@ export default function Dashboard() {
                                 customBotStatus: g.settings?.customBotStatus ?? 'online',
                                 customBotActivityType: g.settings?.customBotActivityType ?? 'PLAYING',
                                 customBotActivityText: g.settings?.customBotActivityText ?? '',
+                                // Server Security Suite
+                                minAccountAgeDays: g.settings?.minAccountAgeDays ?? 0,
+                                altAccountAction: g.settings?.altAccountAction ?? 'alert',
+                                quarantineRoleId: g.settings?.quarantineRoleId ?? '',
+                                raidDetectionEnabled: g.settings?.raidDetectionEnabled ?? false,
+                                raidJoinThreshold: g.settings?.raidJoinThreshold ?? 8,
+                                raidJoinWindowSeconds: g.settings?.raidJoinWindowSeconds ?? 30,
+                                raidAction: g.settings?.raidAction ?? 'lockdown',
+                                raidKickNewMembers: g.settings?.raidKickNewMembers ?? false,
+                                raidLockdownMinutes: g.settings?.raidLockdownMinutes ?? 30,
+                                scamLinkProtectionEnabled: g.settings?.scamLinkProtectionEnabled ?? false,
+                                scamLinkAction: g.settings?.scamLinkAction ?? 'delete',
+                                modmailEnabled: g.settings?.modmailEnabled ?? false,
+                                modmailChannelId: g.settings?.modmailChannelId ?? '',
+                                antiNukeEnabled: g.settings?.antiNukeEnabled ?? false,
+                                antiNukeAction: g.settings?.antiNukeAction ?? 'alert',
+                                antiNukeThreshold: g.settings?.antiNukeThreshold ?? 5,
+                                antiNukeWindowSeconds: g.settings?.antiNukeWindowSeconds ?? 60,
+                                vrchatAutoAcceptJoinRequests: g.settings?.vrchatAutoAcceptJoinRequests ?? false,
+                                vrchatAutoAcceptRequireVerified: g.settings?.vrchatAutoAcceptRequireVerified ?? true,
+                                securityDigestEnabled: g.settings?.securityDigestEnabled ?? false,
                                 publicListing: g.publicListing || { isListed: false, category: 'Gaming & Cyber Defense', inviteUrl: '', description: '' },
                               });
                             }}
