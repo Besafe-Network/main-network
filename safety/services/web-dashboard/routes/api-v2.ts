@@ -43,6 +43,12 @@ const ALLOWED_GUILD_SETTINGS = new Set([
   'disableAgeVerifyCommand', 'vrchatBotEnabled', 'vrchatGroupId', 'vrchatAutoBanEnabled',
   'vrchatMutualsCheckEnabled', 'vrchatMutualsCheckChannelId', 'autoUnbanDiscordEnabled',
   'autoUnbanVRChatEnabled', 'customBanlistId', 'banlistSelectionMode',
+  'minAccountAgeDays', 'altAccountAction', 'quarantineRoleId',
+  'raidDetectionEnabled', 'raidJoinThreshold', 'raidJoinWindowSeconds', 'raidAction',
+  'raidKickNewMembers', 'raidLockdownMinutes', 'scamLinkProtectionEnabled', 'scamLinkAction',
+  'modmailEnabled', 'modmailChannelId', 'antiNukeEnabled', 'antiNukeAction',
+  'antiNukeThreshold', 'antiNukeWindowSeconds', 'vrchatAutoAcceptJoinRequests',
+  'vrchatAutoAcceptRequireVerified', 'securityDigestEnabled',
   'publicListing'
 ]);
 
@@ -352,6 +358,86 @@ export function registerApiV2Routes(app: express.Express, context: any) {
     }
   });
 
+  // Batch threat check — up to 100 exact Discord/VRChat IDs in one round trip.
+  // Built for member-list scanning integrations; use the single-user endpoints
+  // for fuzzy lookups (username fragments, case numbers), batch is exact-match only.
+  app.post('/api/v2/users/check-batch', submissionLimiter, async (req: any, res) => {
+    try {
+      const userIds = req.body?.userIds;
+      if (!Array.isArray(userIds) || userIds.length === 0) {
+        return res.status(400).json({ error: 'Provide userIds as a non-empty array of Discord or VRChat user IDs.' });
+      }
+      if (userIds.length > 100) {
+        return res.status(400).json({ error: 'Maximum 100 user IDs per batch request.' });
+      }
+      const inputs = [...new Set(userIds.map((x: any) => String(x || '').trim()).filter(Boolean))].slice(0, 100);
+
+      // Bulk fetch: users by discord id OR primary/alt vrchat id; cases by either platform.
+      const [users, cases] = await Promise.all([
+        User.find({
+          $or: [
+            { id: { $in: inputs } },
+            { vrchatUserId: { $in: inputs } },
+            { 'vrchatAlts.vrchatUserId': { $in: inputs } }
+          ]
+        }).lean(),
+        BanCase.find({
+          status: 'active',
+          $or: [
+            { 'discordAccounts.discordId': { $in: inputs } },
+            { 'vrchatAccounts.vrchatUserId': { $in: inputs } }
+          ]
+        }).lean()
+      ]);
+
+      const matchesInput = (u: any, input: string) =>
+        u.id === input || u.vrchatUserId === input ||
+        (u.vrchatAlts || []).some((a: any) => a.vrchatUserId === input);
+      const caseMatchesInput = (c: any, input: string) =>
+        (c.discordAccounts || []).some((d: any) => d.discordId === input) ||
+        (c.vrchatAccounts || []).some((v: any) => v.vrchatUserId === input);
+
+      const results = inputs.map((input) => {
+        const user = users.find((u: any) => matchesInput(u, input));
+        const banCase = cases.find((c: any) => caseMatchesInput(c, input));
+        if (!user && !banCase) {
+          return {
+            input,
+            found: false,
+            isBanned: false,
+            isThreat: false,
+            isDangerous: false,
+            isTrusted: false,
+            isVerified: false,
+            trustIndex: 'ALL CLEAR',
+            threatLevel: 'LOW',
+            reputationScore: 0
+          };
+        }
+        const { trustIndex, threatLevel, isEffectivelyBanned, isEffectivelyDangerous, repScore } = trustOf(user, banCase);
+        return {
+          input,
+          found: true,
+          id: user?.id || input,
+          isBanned: isEffectivelyBanned,
+          isThreat: isEffectivelyBanned || isEffectivelyDangerous,
+          isDangerous: isEffectivelyDangerous,
+          isTrusted: !!user?.isTrusted,
+          isVerified: !!user?.isAgeVerified,
+          trustIndex,
+          threatLevel,
+          reputationScore: repScore,
+          banReason: user?.banReason || banCase?.reason || null,
+          caseNumber: banCase?.caseNumber || null
+        };
+      });
+
+      res.json({ count: results.length, results });
+    } catch (e) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
   // Cross-platform search by ID or username fragment.
   app.get('/api/v2/lookup', async (req, res) => {
     try {
@@ -411,7 +497,23 @@ export function registerApiV2Routes(app: express.Express, context: any) {
       const limit = Math.min(parseInt(req.query.limit as string) || 50, 1000);
       const severity = req.query.severity as string;
 
-      const dangerousCases = await BanCase.find({ isDangerous: true }).sort({ updatedAt: -1 }).lean();
+      // Incremental sync: pass ?since=<ISO date> (use the previous response's
+      // syncedAt) to receive only entries changed since then. Note removals —
+      // entries that stop being dangerous or get deleted — do not appear in
+      // incremental results, so consumers should still do a full sync
+      // periodically to reconcile.
+      let sinceDate: Date | null = null;
+      if (req.query.since) {
+        const parsed = new Date(String(req.query.since));
+        if (isNaN(parsed.getTime())) {
+          return res.status(400).json({ error: 'Invalid since parameter — pass an ISO 8601 date.' });
+        }
+        sinceDate = parsed;
+      }
+
+      const caseQuery: any = { isDangerous: true };
+      if (sinceDate) caseQuery.updatedAt = { $gte: sinceDate };
+      const dangerousCases = await BanCase.find(caseQuery).sort({ updatedAt: -1 }).lean();
       const formattedCases = dangerousCases.map((c: any) => {
         const primaryDisc = c.discordAccounts?.[0];
         const primaryVRC = c.vrchatAccounts?.[0];
@@ -437,6 +539,7 @@ export function registerApiV2Routes(app: express.Express, context: any) {
       if (severity === 'CRITICAL') query = { isDangerous: true, isBanned: true };
       else if (severity === 'HIGH') query = { isDangerous: true };
       else if (severity === 'MEDIUM') query = { isSuspicious: true };
+      if (sinceDate) query.updatedAt = { $gte: sinceDate };
 
       const dangerousUsers = await User.find(query).limit(limit).sort({ updatedAt: -1 }).lean();
       const formattedUsers = dangerousUsers
@@ -466,6 +569,8 @@ export function registerApiV2Routes(app: express.Express, context: any) {
         }));
 
       res.json({
+        incremental: !!sinceDate,
+        syncedAt: new Date().toISOString(),
         count: formattedCases.length + formattedUsers.length,
         results: [...formattedCases, ...formattedUsers].slice(0, limit)
       });

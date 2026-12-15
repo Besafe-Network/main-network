@@ -164,7 +164,7 @@ export function createDiscordWorkerCommands(
         shardCount: shardConfig.shardCount,
         channels: channels
           ? [...channels.values()]
-              .filter((channel) => channel && (channel.type === 0 || channel.type === 5 || channel.type === 15 || channel.isTextBased()))
+              .filter((channel) => channel && ![10, 11, 12].includes(channel.type) && (channel.type === 0 || channel.type === 5 || channel.type === 15 || channel.isTextBased()))
               .map((channel: any) => ({ id: channel.id, name: channel.name, type: channel.type, parentName: channel.parent?.name }))
               .sort((left, right) => left.name.localeCompare(right.name))
           : [],
