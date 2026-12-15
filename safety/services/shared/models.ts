@@ -662,6 +662,14 @@ enforcementJobSchema.index({ finishedAt: 1 }, { expireAfterSeconds: 7 * 24 * 60 
 // Indexes
 userSchema.index({ isDangerous: 1 });
 userSchema.index({ isAgeVerified: 1 });
+userSchema.index({ isSuspicious: 1 });
+// Watchlist sync filters on danger flags and sorts by updatedAt.
+userSchema.index({ isDangerous: 1, updatedAt: -1 });
+banCaseSchema.index({ isDangerous: 1, updatedAt: -1 });
+// VRChat identity lookups run on every join gate, API lookup, and worker scan —
+// without these every one of those is a full collection scan.
+userSchema.index({ vrchatUserId: 1 });
+userSchema.index({ 'vrchatAlts.vrchatUserId': 1 });
 banCaseSchema.index({ 'discordAccounts.discordId': 1 });
 banCaseSchema.index({ 'vrchatAccounts.vrchatUserId': 1 });
 reportSchema.index({ targetUserId: 1 });
@@ -669,6 +677,13 @@ reportSchema.index({ status: 1 });
 appealSchema.index({ userId: 1 });
 appealSchema.index({ status: 1 });
 logSchema.index({ timestamp: -1 });
+// Verification review queue + duplicate-submission checks filter on these.
+verificationRequestSchema.index({ status: 1, createdAt: -1 });
+verificationRequestSchema.index({ userId: 1, status: 1 });
+// Worker scans pull guilds by feature flags every few minutes.
+guildSchema.index({ 'settings.vrchatBotEnabled': 1 });
+guildSchema.index({ 'settings.securityDigestEnabled': 1 });
+customBanlistSchema.index({ ownerId: 1 });
 
 // Model Initializations
 export const User = mongoose.model('User', userSchema);
@@ -728,7 +743,7 @@ export const ModmailThread = mongoose.model('ModmailThread', new mongoose.Schema
   status: { type: String, enum: ['open', 'closed'], default: 'open', index: true },
   createdAt: { type: Date, default: Date.now },
   lastMessageAt: { type: Date, default: Date.now }
-}));
+}).index({ userId: 1, guildId: 1, status: 1 }));
 
 // --- Per-guild security event log (#13/#14) ---
 // Feeds the weekly digest and health score. Auto-expires after 30 days.

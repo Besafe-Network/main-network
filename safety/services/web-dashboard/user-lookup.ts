@@ -6,25 +6,46 @@ export async function findUserByQuery(query: string) {
   if (!cleaned && !rawTrimmed) return { user: null, banCase: null, cleaned: '' };
 
   const targetQuery = cleaned || rawTrimmed;
-  let banCase = await BanCase.findOne({
-    $or: [
-      { caseNumber: targetQuery.toUpperCase() },
-      { caseNumber: targetQuery },
-      { 'discordAccounts.discordId': targetQuery },
-      { 'discordAccounts.username': new RegExp(`^${escapeRegex(targetQuery)}$`, 'i') },
-      { 'vrchatAccounts.vrchatUserId': targetQuery },
-      { 'vrchatAccounts.vrchatUsername': new RegExp(`^${escapeRegex(targetQuery)}$`, 'i') },
-    ],
-  }).lean();
 
-  let user = await User.findOne({
-    $or: [
-      { id: targetQuery },
-      { vrchatUserId: targetQuery },
-      { 'vrchatAlts.vrchatUserId': targetQuery },
-      { vrchatUsername: new RegExp(`^${escapeRegex(targetQuery)}$`, 'i') },
-    ],
-  });
+  // Phase 1 — indexed exact-match lookups on both collections in parallel.
+  // This is the overwhelming common case (API traffic is ID lookups) and every
+  // branch here resolves through an index. Regex fallback only runs when the
+  // exact pass misses entirely, because case-insensitive regexes cannot use
+  // indexes and would force a collection scan on every single API call.
+  const exactCaseOr: any[] = [
+    { caseNumber: targetQuery.toUpperCase() },
+    { 'discordAccounts.discordId': targetQuery },
+    { 'vrchatAccounts.vrchatUserId': targetQuery },
+  ];
+  const exactUserOr: any[] = [
+    { id: targetQuery },
+    { vrchatUserId: targetQuery },
+    { 'vrchatAlts.vrchatUserId': targetQuery },
+  ];
+  const [banCaseExact, userExact] = await Promise.all([
+    BanCase.findOne({ $or: exactCaseOr }).lean(),
+    User.findOne({ $or: exactUserOr }),
+  ]);
+
+  let banCase = banCaseExact;
+  let user = userExact;
+
+  // Phase 2 — case-insensitive username fallback (COLLSCANs, but only on
+  // lookups the indexed pass could not resolve, e.g. human-typed usernames).
+  if (!banCase) {
+    banCase = await BanCase.findOne({
+      $or: [
+        { caseNumber: targetQuery },
+        { 'discordAccounts.username': new RegExp(`^${escapeRegex(targetQuery)}$`, 'i') },
+        { 'vrchatAccounts.vrchatUsername': new RegExp(`^${escapeRegex(targetQuery)}$`, 'i') },
+      ],
+    }).lean();
+  }
+  if (!user) {
+    user = await User.findOne({
+      vrchatUsername: new RegExp(`^${escapeRegex(targetQuery)}$`, 'i'),
+    });
+  }
 
   if (!user && banCase) {
     const firstDiscord = banCase.discordAccounts?.find((account: any) => account?.discordId);

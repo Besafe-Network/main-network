@@ -13,6 +13,8 @@ import {
   VRChatLinkRequest,
   getAllVRChatAccounts,
 } from '../shared/models';
+import { fetchSystemConfigCached, invalidateSystemConfigCache } from '../shared/system-config-cache';
+import { fetchCustomBanlistCached } from '../shared/custom-banlist-cache';
 import { config as appConfig } from '../shared/config';
 import { requestDashboardCommand } from '../shared/worker-client';
 
@@ -225,11 +227,13 @@ export function getVRChatBots(config: any) {
 export async function updateBotCookieInDb(botId: string, cookie: string) {
   if (botId === 'legacy') {
     await SystemConfig.findOneAndUpdate({ id: 'main' }, { vrchatCookie: cookie });
+    invalidateSystemConfigCache();
   } else {
     await SystemConfig.findOneAndUpdate(
       { id: 'main', 'vrchatBots.id': botId },
       { $set: { 'vrchatBots.$.vrchatCookie': cookie } }
     );
+    invalidateSystemConfigCache();
   }
 }
 
@@ -408,6 +412,7 @@ export async function removeGroupFromBotDb(botId: string, groupId: string) {
           $inc: { vrchatBotGroupCount: -1 },
         }
       );
+    invalidateSystemConfigCache();
     } else {
       await SystemConfig.findOneAndUpdate(
         { id: 'main', 'vrchatBots.id': botId },
@@ -416,12 +421,13 @@ export async function removeGroupFromBotDb(botId: string, groupId: string) {
           $inc: { 'vrchatBots.$.groupCount': -1 },
         }
       );
+    invalidateSystemConfigCache();
     }
   } catch (e) {}
 }
 
 export async function getBotForGroup(configPassed: any, groupId: string): Promise<any> {
-  const config = (await SystemConfig.findOne({ id: 'main' })) || configPassed;
+  const config = (await fetchSystemConfigCached()) || configPassed;
   const bots = getVRChatBots(config);
   if (bots.length === 0) {
     throw new Error('No VRChat bot accounts configured.');
@@ -467,6 +473,7 @@ export async function getBotForGroup(configPassed: any, groupId: string): Promis
           $inc: { vrchatBotGroupCount: 1 },
         }
       );
+    invalidateSystemConfigCache();
     } else {
       await SystemConfig.findOneAndUpdate(
         { id: 'main', 'vrchatBots.id': selectedBot.id },
@@ -475,6 +482,7 @@ export async function getBotForGroup(configPassed: any, groupId: string): Promis
           $inc: { 'vrchatBots.$.groupCount': 1 },
         }
       );
+    invalidateSystemConfigCache();
     }
   } else {
     throw new Error(`Failed to join VRChat Group ${groupId} with bot ${selectedBot.vrchatUsername}.`);
@@ -493,7 +501,7 @@ export async function leaveVRChatGroupIfOrphaned(groupId: string) {
   });
   if (activeGuild) return;
 
-  const config = await SystemConfig.findOne({ id: 'main' });
+  const config = await fetchSystemConfigCached();
   if (!config) return;
 
   const assignedBot = getVRChatBots(config).find((bot: any) => bot.groups?.includes(targetGroupId));
@@ -641,7 +649,7 @@ export async function banUserFromVRChatGroupDetailed(
   customListId?: string
 ): Promise<{ success: boolean; bannedGroups: string[] }> {
   try {
-    const config = await SystemConfig.findOne({ id: 'main' });
+    const config = await fetchSystemConfigCached();
     if (!config) return { success: true, bannedGroups: [] };
 
     const activeGuilds = await Guild.find({ 'settings.vrchatBotEnabled': true });
@@ -711,7 +719,7 @@ export async function banUserFromVRChatGroupDetailed(
 
 export async function unbanUserFromVRChatGroup(vrchatUserId: string, _isSecondaryCheck = false) {
   try {
-    const config = await SystemConfig.findOne({ id: 'main' });
+    const config = await fetchSystemConfigCached();
     if (!config) return true;
 
     const groupMap = new Map<string, { guildName?: string; autoUnbanEnabled?: boolean }>();
@@ -808,7 +816,7 @@ export async function unbanUserFromVRChatGroup(vrchatUserId: string, _isSecondar
 
 export async function fetchVRChatDisplayName(vrchatUserId: string): Promise<string | null> {
   try {
-    const config = await SystemConfig.findOne({ id: 'main' });
+    const config = await fetchSystemConfigCached();
     if (!config) return null;
     let { headers, apiKey } = await getVRChatAuthHeaders(config);
     const response = await fetch(`https://api.vrchat.cloud/api/1/users/${vrchatUserId}?apiKey=${apiKey}`, {
@@ -830,7 +838,7 @@ export async function resolveVRChatUserBySearch(searchQuery: string): Promise<{ 
   if (!query) return null;
 
   try {
-    const config = await SystemConfig.findOne({ id: 'main' });
+    const config = await fetchSystemConfigCached();
     if (!config) return null;
 
     const { headers, apiKey } = await getVRChatAuthHeaders(config);
@@ -899,7 +907,7 @@ export async function runVRChatMutualsCheck(
   const cleanId = String(vrchatUserId || '').trim();
   if (!cleanId.startsWith('usr_')) throw new Error('A valid VRChat user ID (usr_...) is required');
 
-  const config = await SystemConfig.findOne({ id: 'main' });
+  const config = await fetchSystemConfigCached();
   if (!config) throw new Error('System config not found');
 
   let bot: any = null;
@@ -944,7 +952,7 @@ export async function runVRChatMutualsCheck(
     }
   }
   if (guild && (mode === 'custom' || mode === 'both') && guild.settings?.customBanlistId) {
-    const list = await CustomBanlist.findById(guild.settings.customBanlistId).catch(() => null);
+    const list = await fetchCustomBanlistCached(guild.settings.customBanlistId).catch(() => null);
     if (list) {
       for (const entry of list.entries || []) {
         const id = String(entry?.targetId || '').trim();
@@ -1011,7 +1019,7 @@ export async function getVRChatUserProfileInfo(vrchatUserId: string): Promise<VR
   const cleanId = String(vrchatUserId || '').trim();
   if (!cleanId.startsWith('usr_')) return null;
   try {
-    const config = await SystemConfig.findOne({ id: 'main' });
+    const config = await fetchSystemConfigCached();
     if (!config) return null;
     const { headers, apiKey } = await getVRChatAuthHeaders(config);
     const [userRes, profileRes] = await Promise.all([
@@ -1047,7 +1055,7 @@ export async function getVRChatFriendStatus(vrchatUserId: string): Promise<{ isF
   const cleanId = String(vrchatUserId || '').trim();
   if (!cleanId.startsWith('usr_')) return null;
   try {
-    const config = await SystemConfig.findOne({ id: 'main' });
+    const config = await fetchSystemConfigCached();
     if (!config) return null;
     const { headers, apiKey } = await getVRChatAuthHeaders(config);
     const res = await fetch(`https://api.vrchat.cloud/api/1/user/${cleanId}/friendStatus?apiKey=${apiKey}`, { headers });
@@ -1067,7 +1075,7 @@ export async function sendVRChatFriendRequest(vrchatUserId: string): Promise<{ s
   const cleanId = String(vrchatUserId || '').trim();
   if (!cleanId.startsWith('usr_')) return { sent: false, alreadyFriends: false, alreadyRequested: false, error: 'Invalid VRChat user ID' };
   try {
-    const config = await SystemConfig.findOne({ id: 'main' });
+    const config = await fetchSystemConfigCached();
     if (!config) return { sent: false, alreadyFriends: false, alreadyRequested: false, error: 'System config not found' };
     const { headers, apiKey } = await getVRChatAuthHeaders(config);
 
@@ -1341,6 +1349,7 @@ export async function syncAllVRChatBots(config: any) {
             },
           }
         );
+    invalidateSystemConfigCache();
       } else {
         await SystemConfig.findOneAndUpdate(
           { id: 'main', 'vrchatBots.id': bot.id },
@@ -1354,6 +1363,7 @@ export async function syncAllVRChatBots(config: any) {
             },
           }
         );
+    invalidateSystemConfigCache();
       }
     } catch (err: any) {
       if (bot.id === 'legacy') {
@@ -1367,6 +1377,7 @@ export async function syncAllVRChatBots(config: any) {
             },
           }
         );
+    invalidateSystemConfigCache();
       } else {
         await SystemConfig.findOneAndUpdate(
           { id: 'main', 'vrchatBots.id': bot.id },
@@ -1378,6 +1389,7 @@ export async function syncAllVRChatBots(config: any) {
             },
           }
         );
+    invalidateSystemConfigCache();
       }
     }
   }

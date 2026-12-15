@@ -38,6 +38,7 @@ import { ShardConfig } from './k8s-sharding';
 import { buildTransparentBanDM, calculateDynamicTrustIndex, isValidDiscordSnowflake, ShardGuildCount } from '../shared/models';
 import { generateCodeFromAlphabet } from '../shared/crypto-utils';
 import { registerGuildSecurityFeatures, startSecurityDigestScheduler, recordSecurityEvent } from './guild-security';
+import { fetchCustomBanlistCached } from '../shared/custom-banlist-cache';
 
 function getAppBaseUrl(): string {
   const raw = process.env.APP_URL || process.env.HOST || 'https://besafe.network';
@@ -1322,7 +1323,7 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
         const guild = targetClient.guilds.cache.get(guildData.id);
         if (!guild) continue;
 
-        const customBanlist = await CustomBanlist.findById(customId);
+        const customBanlist = await fetchCustomBanlistCached(customId);
         if (!customBanlist) continue;
         for (const entry of customBanlist.entries) {
           let userId: string | null = null;
@@ -3660,9 +3661,13 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
   // Auto-moderation on member join
   targetClient.on(Events.GuildMemberAdd, async member => {
     if (!shouldHandleGuildOnClient(member.guild?.id, targetClient)) return;
-    const user = await User.findOne({ id: member.id });
-    const activeBanCase = await BanCase.findOne({ 'discordAccounts.discordId': member.id, status: 'active' });
-    const guildData = await Guild.findOne({ id: member.guild.id });
+    // Independent lookups run in parallel — the join gate fires on every
+    // member join network-wide, so halving its latency matters at scale.
+    const [user, activeBanCase, guildData] = await Promise.all([
+      User.findOne({ id: member.id }),
+      BanCase.findOne({ 'discordAccounts.discordId': member.id, status: 'active' }).lean(),
+      Guild.findOne({ id: member.guild.id }),
+    ]);
     const selectionMode = guildData?.settings?.banlistSelectionMode || 'global';
     const autoBan = guildData?.settings?.autoBanEnabled ?? false;
     const staffChannelId = guildData?.settings?.staffChannelId || guildData?.settings?.logChannelId;
@@ -3706,7 +3711,7 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
     // Custom Banlist check
     if (guildData?.settings?.customBanlistId && (selectionMode === 'both' || selectionMode === 'custom')) {
       try {
-        const customBanlist = await CustomBanlist.findById(guildData.settings.customBanlistId);
+        const customBanlist = await fetchCustomBanlistCached(guildData.settings.customBanlistId);
         if (customBanlist) {
           // Double check: trusted users can NOT be blacklisted/banned!
           if (user && user.isTrusted) {

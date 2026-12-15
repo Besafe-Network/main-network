@@ -21,6 +21,14 @@ export async function connectDB(): Promise<typeof mongoose> {
   connectingPromise = mongoose.connect(uri, {
     serverSelectionTimeoutMS: 10000,
     connectTimeoutMS: 10000,
+    // Pool sizing: mongoose's default maxPoolSize of 100 is far beyond what a
+    // single pod needs against Atlas tier limits, and each idle connection costs
+    // the server file descriptors. 20 concurrent ops per pod is ample for scan
+    // loops + join gates; excess requests queue in-driver instead of opening sockets.
+    maxPoolSize: 20,
+    minPoolSize: 2,
+    maxIdleTimeMS: 60000,
+    socketTimeoutMS: 45000,
   }).then((m) => {
     isConnected = true;
     console.log('[Database] MongoDB connected successfully.');

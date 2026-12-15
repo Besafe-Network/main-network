@@ -27,7 +27,16 @@ import {
   Award,
   Link2,
   Users,
-  Power
+  Power,
+  ShieldAlert,
+  Siren,
+  Radar,
+  Inbox,
+  Clock,
+  Gauge,
+  UserPlus,
+  Activity,
+  FileText
 } from 'lucide-react';
 import ApiKeyApplication from '../components/ApiKeyApplication';
 import { Link } from 'react-router-dom';
@@ -325,6 +334,141 @@ export default function Home() {
             </p>
             <div className="pt-2 border-t border-gray-100 dark:border-zinc-800 font-mono text-[10px] text-rose-600 dark:text-rose-400 uppercase font-bold flex items-center gap-1">
               <CheckCircle2 className="w-3.5 h-3.5" /> /instances & /close-instance
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Active Server Defense Suite */}
+      <section className="space-y-12">
+        <div className="flex flex-col md:flex-row md:items-end justify-between border-b-4 border-[#141414] dark:border-zinc-700 pb-4 gap-4">
+          <div className="space-y-2">
+            <div className="inline-flex items-center gap-2 bg-rose-600 text-white px-3 py-1 font-mono text-[10px] uppercase tracking-widest font-bold">
+              <ShieldAlert className="w-3.5 h-3.5" />
+              Active Defense Suite
+            </div>
+            <h2 className="text-3xl sm:text-4xl md:text-5xl font-bold uppercase tracking-tighter text-[#141414] dark:text-white">Stops Attacks In Progress</h2>
+          </div>
+          <p className="font-mono text-xs opacity-60 text-zinc-600 dark:text-zinc-400 max-w-md">
+            Ban enforcement reacts to known threats. The defense suite handles everything else: raids in progress, scam campaigns, ban evasion, rogue staff, and throwaway alts — automatically.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+          <div className="border-2 border-[#141414] dark:border-zinc-700 p-8 space-y-4 bg-white dark:bg-zinc-900 shadow-[6px_6px_0px_0px_rgba(20,20,20,1)] dark:shadow-[6px_6px_0px_0px_rgba(0,0,0,0.5)] hover:translate-x-1 hover:-translate-y-1 transition-all">
+            <div className="w-12 h-12 bg-rose-600 text-white flex items-center justify-center font-bold">
+              <Siren className="w-6 h-6" />
+            </div>
+            <h3 className="text-xl font-bold uppercase tracking-tight text-[#141414] dark:text-white">Raid Detection & Auto-Lockdown</h3>
+            <p className="font-mono text-xs opacity-70 text-zinc-700 dark:text-zinc-300 leading-relaxed">
+              Join-wave detection with configurable thresholds. When a raid hits, the server locks down automatically: invites paused, verification level maxed, staff pinged — then everything restores itself when the timer expires. Optional mass-kick of the raid wave.
+            </p>
+            <div className="pt-2 border-t border-gray-100 dark:border-zinc-800 font-mono text-[10px] text-rose-600 dark:text-rose-400 uppercase font-bold flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5" /> Self-Restoring Lockdown
+            </div>
+          </div>
+
+          <div className="border-2 border-[#141414] dark:border-zinc-700 p-8 space-y-4 bg-white dark:bg-zinc-900 shadow-[6px_6px_0px_0px_rgba(20,20,20,1)] dark:shadow-[6px_6px_0px_0px_rgba(0,0,0,0.5)] hover:translate-x-1 hover:-translate-y-1 transition-all">
+            <div className="w-12 h-12 bg-red-600 text-white flex items-center justify-center font-bold">
+              <ShieldAlert className="w-6 h-6" />
+            </div>
+            <h3 className="text-xl font-bold uppercase tracking-tight text-[#141414] dark:text-white">Network Scam-Link Defense</h3>
+            <p className="font-mono text-xs opacity-70 text-zinc-700 dark:text-zinc-300 leading-relaxed">
+              When any community in the network flags a scam domain, every protected server blocks it within sixty seconds. Subdomain-aware matching defeats lookalike hosts, and zero-width obfuscation is stripped before scanning. Compromised accounts get quarantined, not just deleted.
+            </p>
+            <div className="pt-2 border-t border-gray-100 dark:border-zinc-800 font-mono text-[10px] text-red-600 dark:text-red-400 uppercase font-bold flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5" /> One Report Protects Everyone
+            </div>
+          </div>
+
+          <div className="border-2 border-[#141414] dark:border-zinc-700 p-8 space-y-4 bg-white dark:bg-zinc-900 shadow-[6px_6px_0px_0px_rgba(20,20,20,1)] dark:shadow-[6px_6px_0px_0px_rgba(0,0,0,0.5)] hover:translate-x-1 hover:-translate-y-1 transition-all">
+            <div className="w-12 h-12 bg-purple-600 text-white flex items-center justify-center font-bold">
+              <Radar className="w-6 h-6" />
+            </div>
+            <h3 className="text-xl font-bold uppercase tracking-tight text-[#141414] dark:text-white">Ban-Evasion Detection</h3>
+            <p className="font-mono text-xs opacity-70 text-zinc-700 dark:text-zinc-300 leading-relaxed">
+              The cross-platform identity graph catches what plain ban lists miss: a fresh Discord account joining on a VRChat identity tied to an active ban case is flagged the moment it lands — auto-banned or escalated to staff per your configuration.
+            </p>
+            <div className="pt-2 border-t border-gray-100 dark:border-zinc-800 font-mono text-[10px] text-purple-600 dark:text-purple-400 uppercase font-bold flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5" /> Cross-Platform Identity Graph
+            </div>
+          </div>
+
+          <div className="border-2 border-[#141414] dark:border-zinc-700 p-8 space-y-4 bg-white dark:bg-zinc-900 shadow-[6px_6px_0px_0px_rgba(20,20,20,1)] dark:shadow-[6px_6px_0px_0px_rgba(0,0,0,0.5)] hover:translate-x-1 hover:-translate-y-1 transition-all">
+            <div className="w-12 h-12 bg-orange-600 text-white flex items-center justify-center font-bold">
+              <Activity className="w-6 h-6" />
+            </div>
+            <h3 className="text-xl font-bold uppercase tracking-tight text-[#141414] dark:text-white">Anti-Nuke Monitoring</h3>
+            <p className="font-mono text-xs opacity-70 text-zinc-700 dark:text-zinc-300 leading-relaxed">
+              Audit-log surveillance for mass channel deletions, role wipes, and ban storms by a single actor. Rogue staff are stripped of roles automatically, and the alert points you at one-command backup restoration. Server owner and bot are always immune.
+            </p>
+            <div className="pt-2 border-t border-gray-100 dark:border-zinc-800 font-mono text-[10px] text-orange-600 dark:text-orange-400 uppercase font-bold flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5" /> Rogue Actor Role Strip
+            </div>
+          </div>
+
+          <div className="border-2 border-[#141414] dark:border-zinc-700 p-8 space-y-4 bg-white dark:bg-zinc-900 shadow-[6px_6px_0px_0px_rgba(20,20,20,1)] dark:shadow-[6px_6px_0px_0px_rgba(0,0,0,0.5)] hover:translate-x-1 hover:-translate-y-1 transition-all">
+            <div className="w-12 h-12 bg-amber-600 text-white flex items-center justify-center font-bold">
+              <Clock className="w-6 h-6" />
+            </div>
+            <h3 className="text-xl font-bold uppercase tracking-tight text-[#141414] dark:text-white">Fresh-Account Join Policy</h3>
+            <p className="font-mono text-xs opacity-70 text-zinc-700 dark:text-zinc-300 leading-relaxed">
+              Throwaway alts are a raider's first tool. Set a minimum account age and choose the response: silent staff alert, quarantine role for manual vetting, or an automatic kick with a polite rejoin-later message.
+            </p>
+            <div className="pt-2 border-t border-gray-100 dark:border-zinc-800 font-mono text-[10px] text-amber-600 dark:text-amber-400 uppercase font-bold flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5" /> Alert, Quarantine, or Kick
+            </div>
+          </div>
+
+          <div className="border-2 border-[#141414] dark:border-zinc-700 p-8 space-y-4 bg-white dark:bg-zinc-900 shadow-[6px_6px_0px_0px_rgba(20,20,20,1)] dark:shadow-[6px_6px_0px_0px_rgba(0,0,0,0.5)] hover:translate-x-1 hover:-translate-y-1 transition-all">
+            <div className="w-12 h-12 bg-blue-600 text-white flex items-center justify-center font-bold">
+              <Inbox className="w-6 h-6" />
+            </div>
+            <h3 className="text-xl font-bold uppercase tracking-tight text-[#141414] dark:text-white">Modmail Staff Threads</h3>
+            <p className="font-mono text-xs opacity-70 text-zinc-700 dark:text-zinc-300 leading-relaxed">
+              Members DM the bot and messages relay into private staff threads — full two-way conversation with attachments, no public drama required. Staff reply in the thread; the user sees it in DM. Threads close with a single command.
+            </p>
+            <div className="pt-2 border-t border-gray-100 dark:border-zinc-800 font-mono text-[10px] text-blue-600 dark:text-blue-400 uppercase font-bold flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5" /> Private User-to-Staff Channel
+            </div>
+          </div>
+
+          <div className="border-2 border-[#141414] dark:border-zinc-700 p-8 space-y-4 bg-white dark:bg-zinc-900 shadow-[6px_6px_0px_0px_rgba(20,20,20,1)] dark:shadow-[6px_6px_0px_0px_rgba(0,0,0,0.5)] hover:translate-x-1 hover:-translate-y-1 transition-all">
+            <div className="w-12 h-12 bg-indigo-600 text-white flex items-center justify-center font-bold">
+              <UserPlus className="w-6 h-6" />
+            </div>
+            <h3 className="text-xl font-bold uppercase tracking-tight text-[#141414] dark:text-white">VRChat Join-Request Automation</h3>
+            <p className="font-mono text-xs opacity-70 text-zinc-700 dark:text-zinc-300 leading-relaxed">
+              Group join requests review themselves: blacklisted users are denied instantly, everyone else is accepted automatically — optionally gated on BeSafe or VRChat age verification. Staff stop being the bottleneck for growth.
+            </p>
+            <div className="pt-2 border-t border-gray-100 dark:border-zinc-800 font-mono text-[10px] text-indigo-600 dark:text-indigo-400 uppercase font-bold flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5" /> Verified-Aware Auto-Accept
+            </div>
+          </div>
+
+          <div className="border-2 border-[#141414] dark:border-zinc-700 p-8 space-y-4 bg-white dark:bg-zinc-900 shadow-[6px_6px_0px_0px_rgba(20,20,20,1)] dark:shadow-[6px_6px_0px_0px_rgba(0,0,0,0.5)] hover:translate-x-1 hover:-translate-y-1 transition-all">
+            <div className="w-12 h-12 bg-teal-600 text-white flex items-center justify-center font-bold">
+              <FileText className="w-6 h-6" />
+            </div>
+            <h3 className="text-xl font-bold uppercase tracking-tight text-[#141414] dark:text-white">Weekly Security Digest</h3>
+            <p className="font-mono text-xs opacity-70 text-zinc-700 dark:text-zinc-300 leading-relaxed">
+              Every week your staff channel gets the full defensive picture: raids repelled, scam links blocked, evasions caught, join-gate hits, anti-nuke triggers. Proof your defenses are working — or a quiet-week confirmation they are armed.
+            </p>
+            <div className="pt-2 border-t border-gray-100 dark:border-zinc-800 font-mono text-[10px] text-teal-600 dark:text-teal-400 uppercase font-bold flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5" /> Zero-Config Reporting
+            </div>
+          </div>
+
+          <div className="border-2 border-[#141414] dark:border-zinc-700 p-8 space-y-4 bg-white dark:bg-zinc-900 shadow-[6px_6px_0px_0px_rgba(20,20,20,1)] dark:shadow-[6px_6px_0px_0px_rgba(0,0,0,0.5)] hover:translate-x-1 hover:-translate-y-1 transition-all">
+            <div className="w-12 h-12 bg-emerald-600 text-white flex items-center justify-center font-bold">
+              <Gauge className="w-6 h-6" />
+            </div>
+            <h3 className="text-xl font-bold uppercase tracking-tight text-[#141414] dark:text-white">Security Health Score</h3>
+            <p className="font-mono text-xs opacity-70 text-zinc-700 dark:text-zinc-300 leading-relaxed">
+              Every server gets a letter grade across ten weighted defense checks with prioritized, point-valued recommendations. The dashboard shows exactly which protection to enable next — onboarding turned into a checklist.
+            </p>
+            <div className="pt-2 border-t border-gray-100 dark:border-zinc-800 font-mono text-[10px] text-emerald-600 dark:text-emerald-400 uppercase font-bold flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5" /> A-F Grade With Fix-It List
             </div>
           </div>
         </div>

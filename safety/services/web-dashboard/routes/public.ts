@@ -403,7 +403,10 @@ const findUserByQuery = sharedFindUserByQuery;
           { 'vrchatAlts.vrchatUserId': q },
           { 'vrchatAlts.vrchatUsername': regex }
         ]
-      }).limit(20);
+      })
+        .select('id tag vrchatUserId vrchatUsername vrchatAlts isBanned isDangerous reputation isAgeVerified')
+        .limit(20)
+        .lean();
 
       const results = users.map(u => ({
         platform: u.vrchatUserId === q || u.vrchatUsername?.toLowerCase() === q.toLowerCase() ? 'vrchat' : 'discord',
@@ -449,7 +452,7 @@ const findUserByQuery = sharedFindUserByQuery;
       const severity = req.query.severity as string;
 
       // 1. Fetch Watchlisted Ban Cases
-      const dangerousCases = await BanCase.find({ isDangerous: true }).sort({ updatedAt: -1 });
+      const dangerousCases = await BanCase.find({ isDangerous: true }).sort({ updatedAt: -1 }).limit(500).lean();
       const formattedCases = await Promise.all(dangerousCases.map(async (c) => {
         const primaryDisc = c.discordAccounts[0];
         const primaryVRC = c.vrchatAccounts[0];
@@ -848,11 +851,22 @@ const findUserByQuery = sharedFindUserByQuery;
     }
   });
 
-  // Public stats endpoint
+  // Public stats endpoint — cached 60s: every homepage load hits this, and the
+  // aggregation + external API calls underneath it do not need second-precision.
+  let publicStatsCache: { at: number; payload: any } | null = null;
   app.get(['/api/public/stats', '/api/stats'], async (req, res) => {
     try {
-      const [activeBanCases, activeBanCasesDocs, guildCount, trustedUserCount, totalUsersInDb] = await Promise.all([
-        BanCase.find({ status: 'active' }).lean(),
+      if (publicStatsCache && Date.now() - publicStatsCache.at < 60_000) {
+        return res.json(publicStatsCache.payload);
+      }
+      const [bannedAccountsAgg, activeBanCasesDocs, guildCount, trustedUserCount, totalUsersInDb] = await Promise.all([
+        // Sum linked-account counts server-side — the old version pulled every
+        // active ban case document across the wire just to count array lengths.
+        BanCase.aggregate([
+          { $match: { status: 'active' } },
+          { $project: { n: { $max: [1, { $add: [{ $size: { $ifNull: ['$discordAccounts', []] } }, { $size: { $ifNull: ['$vrchatAccounts', []] } }] }] } } },
+          { $group: { _id: null, total: { $sum: '$n' } } },
+        ]),
         BanCase.countDocuments({ status: 'active' }),
         Guild.countDocuments(),
         User.countDocuments({ isTrusted: true }),
@@ -860,12 +874,7 @@ const findUserByQuery = sharedFindUserByQuery;
       ]);
 
       // Calculate total banned accounts (all linked Discord and VRChat accounts) or cases count
-      let totalBannedAccounts = 0;
-      for (const c of activeBanCases) {
-        const discCount = (c.discordAccounts || []).length;
-        const vrcCount = (c.vrchatAccounts || []).length;
-        totalBannedAccounts += Math.max(1, discCount + vrcCount);
-      }
+      const totalBannedAccounts = bannedAccountsAgg?.[0]?.total || 0;
       const banCount = Math.max(activeBanCasesDocs, totalBannedAccounts);
 
       // Calculate total protected users across connected Discord guilds
@@ -875,7 +884,9 @@ const findUserByQuery = sharedFindUserByQuery;
       const userCount = Math.max(liveDiscordMembers, totalUsersInDb + (guildCount * 150), 100);
       const serverCount = await fetchTopggServerCount();
 
-      res.json({ userCount, banCount, guildCount, serverCount, trustedCount: trustedUserCount });
+      const payload = { userCount, banCount, guildCount, serverCount, trustedCount: trustedUserCount };
+      publicStatsCache = { at: Date.now(), payload };
+      res.json(payload);
     } catch (e) {
       res.status(500).json({ error: 'Failed to fetch stats' });
     }
@@ -898,7 +909,7 @@ const findUserByQuery = sharedFindUserByQuery;
   });
 
   app.get('/api/admin/logs', authenticateToken, isModOrAdmin, async (req, res) => {
-    const logs = await Log.find().sort({ timestamp: -1 }).limit(100);
+    const logs = await Log.find().sort({ timestamp: -1 }).limit(100).lean();
     res.json(logs);
   });
 

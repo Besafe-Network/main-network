@@ -33,6 +33,10 @@ export default function BanCasesManager({ onDataChanged, isAdmin = true }: BanCa
   const [isLoading, setIsLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState<'all' | 'active' | 'lifted'>('active');
   const [searchQuery, setSearchQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [totalCases, setTotalCases] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [serverStats, setServerStats] = useState<{ total: number; active: number; lifted: number; discordAccounts: number; vrchatAccounts: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   
@@ -91,6 +95,8 @@ export default function BanCasesManager({ onDataChanged, isAdmin = true }: BanCa
       const params = new URLSearchParams();
       if (filterStatus !== 'all') params.append('status', filterStatus);
       if (searchQuery.trim()) params.append('search', searchQuery.trim());
+      params.append('page', String(page));
+      params.append('limit', '50');
 
       const res = await fetch(`/api/admin/ban-cases?${params.toString()}`, {
         cache: 'no-store',
@@ -102,7 +108,18 @@ export default function BanCasesManager({ onDataChanged, isAdmin = true }: BanCa
       }
 
       const data = await res.json();
-      setCases(data);
+      // Server returns a paginated envelope; tolerate the legacy bare-array
+      // shape so a half-deployed backend doesn't blank the page.
+      if (Array.isArray(data)) {
+        setCases(data);
+        setTotalCases(data.length);
+        setTotalPages(1);
+      } else {
+        setCases(data.cases || []);
+        setTotalCases(data.total || 0);
+        setTotalPages(data.totalPages || 1);
+        setServerStats(data.stats || null);
+      }
     } catch (err: any) {
       setError(err?.message || 'Error fetching ban cases');
     } finally {
@@ -112,7 +129,21 @@ export default function BanCasesManager({ onDataChanged, isAdmin = true }: BanCa
 
   useEffect(() => {
     fetchBanCases();
-  }, [filterStatus]);
+  }, [filterStatus, page]);
+
+  const handleFilterChange = (status: 'all' | 'active' | 'lifted') => {
+    setPage(1);
+    setFilterStatus(status);
+  };
+
+  const handleSearchSubmit = () => {
+    if (page !== 1) {
+      // The useEffect on [filterStatus, page] performs the refetch.
+      setPage(1);
+    } else {
+      fetchBanCases();
+    }
+  };
 
   const handleCopy = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -209,7 +240,10 @@ export default function BanCasesManager({ onDataChanged, isAdmin = true }: BanCa
       setSuccess(`Ban Case #${data.banCase?.caseNumber} successfully established with ${validDiscord.length} Discord and ${validVRChat.length} VRChat accounts linked and banned.`);
       setIsCreateModalOpen(false);
       resetForm();
-      fetchBanCases();
+      // New cases sort first — jump to page 1 so the creation is visible.
+      // When already on page 1 the effect won't fire, so refetch manually.
+      if (page !== 1) setPage(1);
+      else fetchBanCases();
       if (onDataChanged) onDataChanged();
       setTimeout(() => setSuccess(null), 6000);
     } catch (err: any) {
@@ -563,13 +597,24 @@ export default function BanCasesManager({ onDataChanged, isAdmin = true }: BanCa
 
   // Summary statistics
   const stats = useMemo(() => {
+    // Prefer server aggregates — they cover the whole filtered set, not just
+    // the 50-case page currently loaded. Page-local math is the legacy fallback.
+    if (serverStats) {
+      return {
+        totalCases: serverStats.total,
+        activeCases: serverStats.active,
+        liftedCases: serverStats.lifted,
+        totalDiscordAccounts: serverStats.discordAccounts,
+        totalVRChatAccounts: serverStats.vrchatAccounts,
+      };
+    }
     const totalCases = cases.length;
     const activeCases = cases.filter(c => c.status === 'active').length;
     const liftedCases = cases.filter(c => c.status === 'lifted').length;
     const totalDiscordAccounts = cases.reduce((acc, c) => acc + (c.discordAccounts?.length || 0), 0);
     const totalVRChatAccounts = cases.reduce((acc, c) => acc + (c.vrchatAccounts?.length || 0), 0);
     return { totalCases, activeCases, liftedCases, totalDiscordAccounts, totalVRChatAccounts };
-  }, [cases]);
+  }, [cases, serverStats]);
 
   return (
     <div className="space-y-6">
@@ -681,7 +726,7 @@ export default function BanCasesManager({ onDataChanged, isAdmin = true }: BanCa
       <div className="bg-white rounded-2xl border border-zinc-200/80 p-4 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 bg-zinc-100 p-1 rounded-xl w-full sm:w-auto">
           <button
-            onClick={() => setFilterStatus('active')}
+            onClick={() => handleFilterChange('active')}
             className={`flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider transition-all ${
               filterStatus === 'active' ? 'bg-white text-rose-700 shadow-xs' : 'text-zinc-500 hover:text-zinc-800'
             }`}
@@ -689,7 +734,7 @@ export default function BanCasesManager({ onDataChanged, isAdmin = true }: BanCa
             Active ({stats.activeCases})
           </button>
           <button
-            onClick={() => setFilterStatus('lifted')}
+            onClick={() => handleFilterChange('lifted')}
             className={`flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider transition-all ${
               filterStatus === 'lifted' ? 'bg-white text-emerald-700 shadow-xs' : 'text-zinc-500 hover:text-zinc-800'
             }`}
@@ -697,12 +742,12 @@ export default function BanCasesManager({ onDataChanged, isAdmin = true }: BanCa
             Lifted ({stats.liftedCases})
           </button>
           <button
-            onClick={() => setFilterStatus('all')}
+            onClick={() => handleFilterChange('all')}
             className={`flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider transition-all ${
               filterStatus === 'all' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-500 hover:text-zinc-800'
             }`}
           >
-            All ({cases.length})
+            All ({stats.totalCases})
           </button>
         </div>
 
@@ -712,7 +757,7 @@ export default function BanCasesManager({ onDataChanged, isAdmin = true }: BanCa
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && fetchBanCases()}
+            onKeyDown={(e) => e.key === 'Enter' && handleSearchSubmit()}
             placeholder="Search case #, Discord ID, VRChat ID..."
             className="w-full bg-zinc-50 border border-zinc-200 rounded-xl pl-9 pr-4 py-2 text-xs font-mono focus:outline-none focus:border-rose-500 focus:bg-white"
           />
@@ -1042,6 +1087,68 @@ export default function BanCasesManager({ onDataChanged, isAdmin = true }: BanCa
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* PAGINATION — max 50 cases per page, server-side */}
+      {!isLoading && cases.length > 0 && totalPages > 1 && (
+        <div className="bg-white rounded-2xl border border-zinc-200/80 p-4 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3">
+          <span className="text-xs font-mono text-zinc-500">
+            Page <strong className="text-zinc-900">{page}</strong> of <strong className="text-zinc-900">{totalPages}</strong>
+            {' • '}{totalCases.toLocaleString()} case{totalCases === 1 ? '' : 's'} total
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => setPage(1)}
+              disabled={page <= 1}
+              className="px-2.5 py-1.5 rounded-lg text-xs font-bold border border-zinc-200 text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
+              title="First page"
+            >
+              «
+            </button>
+            <button
+              onClick={() => setPage(pg => Math.max(1, pg - 1))}
+              disabled={page <= 1}
+              className="px-3 py-1.5 rounded-lg text-xs font-bold border border-zinc-200 text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
+            >
+              ← Prev
+            </button>
+            {(() => {
+              // Windowed page numbers: current ±2, clamped to range.
+              const pageNums: number[] = [];
+              const start = Math.max(1, Math.min(page - 2, totalPages - 4));
+              const end = Math.min(totalPages, start + 4);
+              for (let i = start; i <= end; i++) pageNums.push(i);
+              return pageNums.map(pg => (
+                <button
+                  key={pg}
+                  onClick={() => setPage(pg)}
+                  className={`min-w-[32px] px-2 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    pg === page
+                      ? 'bg-rose-600 text-white shadow-sm'
+                      : 'border border-zinc-200 text-zinc-600 hover:bg-zinc-100'
+                  }`}
+                >
+                  {pg}
+                </button>
+              ));
+            })()}
+            <button
+              onClick={() => setPage(pg => Math.min(totalPages, pg + 1))}
+              disabled={page >= totalPages}
+              className="px-3 py-1.5 rounded-lg text-xs font-bold border border-zinc-200 text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
+            >
+              Next →
+            </button>
+            <button
+              onClick={() => setPage(totalPages)}
+              disabled={page >= totalPages}
+              className="px-2.5 py-1.5 rounded-lg text-xs font-bold border border-zinc-200 text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
+              title="Last page"
+            >
+              »
+            </button>
+          </div>
         </div>
       )}
 
