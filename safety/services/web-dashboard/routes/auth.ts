@@ -788,7 +788,7 @@ export function registerAuthRoutes(app: express.Express, context: any) {
               smtpRejectUnauthorized: Boolean(smtpRejectUnauthorized),
               updatedAt: new Date(),
             },
-            { upsert: true, new: true }
+            { upsert: true, returnDocument: 'after' }
           );
           invalidateMailConfigCache();
         }
@@ -879,7 +879,7 @@ export function registerAuthRoutes(app: express.Express, context: any) {
     const updatedConfig = await SystemConfig.findOneAndUpdate(
       { id: 'main' },
       updatePayload,
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
     invalidateMailConfigCache();
     

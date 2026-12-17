@@ -93,7 +93,7 @@ async function claimNextJob(): Promise<any | null> {
     return await EnforcementJob.findOneAndUpdate(
       { status: 'pending', runAfter: { $lte: new Date() } },
       { $set: { status: 'processing', claimedBy: INSTANCE_ID, claimedAt: new Date() } },
-      { sort: { createdAt: 1 }, new: true }
+      { sort: { createdAt: 1 }, returnDocument: 'after' }
     );
   } catch (err: any) {
     console.error('[EnforcementQueue] Claim failed:', err?.message || err);

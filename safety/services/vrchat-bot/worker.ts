@@ -563,7 +563,7 @@ export async function checkNewVRChatGroupMembers(
       const snapshot = await VRChatGroupMemberSnapshot.findOneAndUpdate(
         { groupId },
         { $setOnInsert: { groupId, memberIds: [], checkedUserIds: [], initialized: false } },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       ).catch(() => null);
       if (!snapshot) continue;
 

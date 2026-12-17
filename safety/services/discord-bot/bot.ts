@@ -327,7 +327,7 @@ function attachModerationHandlers(client: Client, _shardConfig: ShardConfig) {
             },
           },
         },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
     } catch (e) {}
   });
