@@ -13,7 +13,10 @@ import {
   ApiKeyRequest,
   Log,
   escapeRegex,
-  safeSaveAppeal
+  safeSaveAppeal,
+  extractVRChatUserId,
+  isValidDiscordSnowflake,
+  isValidVRChatUserId
 } from '../../shared/models';
 import { findUserByQuery } from '../user-lookup';
 import { serviceClient } from '../service-client';
@@ -67,7 +70,9 @@ export function registerApiV2Routes(app: express.Express, context: any) {
     calculateDynamicTrustIndex,
     recordUnbanAndUnbanUser,
     liftBanCase,
-    extractVRChatGroupId
+    extractVRChatGroupId,
+    createOrUpdateBanCase,
+    addAccountToBanCase
   } = context;
 
   // --- Auth ---------------------------------------------------------------
@@ -294,6 +299,11 @@ export function registerApiV2Routes(app: express.Express, context: any) {
           severity: user.banType || banCase?.severity || null,
           bannedBy: (user as any).bannedBy || banCase?.bannedBy || null,
           bannedAt: (user as any).bannedAt || banCase?.createdAt || null,
+          // Full evidence links — already public on watchlist/case pages, so no
+          // new exposure. Case links preferred, user-level photos as fallback.
+          evidence: ((banCase?.evidenceLinks?.filter(Boolean)?.length
+            ? banCase.evidenceLinks
+            : ((user as any).evidencePhotos || [])) || []).filter(Boolean).slice(0, 25),
           case: banCase ? {
             caseNumber: banCase.caseNumber,
             title: banCase.title,
@@ -402,7 +412,11 @@ export function registerApiV2Routes(app: express.Express, context: any) {
       if (userIds.length > 100) {
         return res.status(400).json({ error: 'Maximum 100 user IDs per batch request.' });
       }
-      const inputs = [...new Set(userIds.map((x: any) => String(x || '').trim()).filter(Boolean))].slice(0, 100);
+      const rawInputs = [...new Set(userIds.map((x: any) => String(x || '').trim()).filter(Boolean))].slice(0, 100);
+      // Accept full vrchat.com profile links in addition to bare ids — normalize
+      // for matching while echoing the caller's original input back in results.
+      const inputPairs = rawInputs.map((original: string) => ({ original, normalized: extractVRChatUserId(original) || original }));
+      const inputs = inputPairs.map((pair) => pair.normalized);
 
       // Bulk fetch: users by discord id OR primary/alt vrchat id; cases by either platform.
       const [users, cases] = await Promise.all([
@@ -429,12 +443,12 @@ export function registerApiV2Routes(app: express.Express, context: any) {
         (c.discordAccounts || []).some((d: any) => d.discordId === input) ||
         (c.vrchatAccounts || []).some((v: any) => v.vrchatUserId === input);
 
-      const results = inputs.map((input) => {
+      const results = inputPairs.map(({ original, normalized: input }) => {
         const user = users.find((u: any) => matchesInput(u, input));
         const banCase = cases.find((c: any) => caseMatchesInput(c, input));
         if (!user && !banCase) {
           return {
-            input,
+            input: original,
             found: false,
             isBanned: false,
             isThreat: false,
@@ -448,7 +462,7 @@ export function registerApiV2Routes(app: express.Express, context: any) {
         }
         const { trustIndex, threatLevel, isEffectivelyBanned, isEffectivelyDangerous, repScore } = trustOf(user, banCase);
         return {
-          input,
+          input: original,
           found: true,
           id: user?.id || input,
           isBanned: isEffectivelyBanned,
@@ -473,8 +487,10 @@ export function registerApiV2Routes(app: express.Express, context: any) {
   // Cross-platform search by ID or username fragment.
   app.get('/api/v2/lookup', async (req, res) => {
     try {
-      const q = String(req.query.q || '').trim();
-      if (!q) return res.status(400).json({ error: 'Provide a search query via the q parameter' });
+      const rawQ = String(req.query.q || '').trim();
+      if (!rawQ) return res.status(400).json({ error: 'Provide a search query via the q parameter' });
+      // Full vrchat.com profile links resolve to the bare usr_ id for exact-match branches.
+      const q = extractVRChatUserId(rawQ) || rawQ;
 
       const regex = new RegExp(escapeRegex(q), 'i');
       const users = await User.find({
@@ -703,46 +719,107 @@ export function registerApiV2Routes(app: express.Express, context: any) {
   // =========================================================================
 
   // Issue a global ban. Enforcement is queued and processed in the background.
+  // Accepts additional linked accounts: vrchatUserIds and discordIds arrays —
+  // every linked account is recorded on the ban case and enforced cross-platform.
   app.post('/api/v2/bans', requireAdminScope, async (req: any, res) => {
     try {
-      const { userId, reason, vrchatUserId, evidence } = req.body;
+      const { reason, vrchatUserId, vrchatUserIds, discordIds, evidence } = req.body;
+      // Full vrchat.com profile links are accepted anywhere a usr_ id is — the
+      // extraction is a no-op for plain ids and Discord snowflakes.
+      const userId = extractVRChatUserId(String(req.body.userId || '').trim()) || String(req.body.userId || '').trim();
       if (!userId || !reason) {
         return res.status(400).json({ error: 'userId and reason are required' });
       }
 
+      // Normalize account lists — legacy single vrchatUserId merges into the array,
+      // everything deduped and shape-validated. The primary discord id never appears
+      // in discordIds (it is the case primary by definition).
+      const vrcIds: string[] = [];
+      for (const raw of [vrchatUserId, ...(Array.isArray(vrchatUserIds) ? vrchatUserIds : [])]) {
+        const vId = extractVRChatUserId(String(raw || '').trim());
+        if (vId && isValidVRChatUserId(vId) && !vrcIds.includes(vId)) vrcIds.push(vId);
+      }
+      const extraDiscordIds: string[] = [];
+      for (const raw of (Array.isArray(discordIds) ? discordIds : [])) {
+        const dId = String(raw || '').trim();
+        if (isValidDiscordSnowflake(dId) && dId !== userId && !extraDiscordIds.includes(dId)) extraDiscordIds.push(dId);
+      }
+
       const banReason = `[API: ${req.apiKey.botName}] ${reason}`;
+      const bannedByTag = `API:${req.apiKey.botName}`;
 
       let user = await User.findOne({ id: userId });
       if (!user) user = new User({ id: userId });
       user.isBanned = true;
       user.banReason = banReason;
-      (user as any).bannedBy = `API:${req.apiKey.botName}`;
+      (user as any).bannedBy = bannedByTag;
       (user as any).bannedAt = new Date();
       user.banType = 'permanent';
       user.trustIndex = 'BLACKLISTED';
-      if (vrchatUserId) user.vrchatUserId = vrchatUserId;
+      // First VRChat id stays the primary on the user record; additional ones are
+      // alts so worker scans and join gates treat them identically.
+      if (vrcIds.length > 0) {
+        user.vrchatUserId = vrcIds[0];
+        const existingAlts = new Set(((user as any).vrchatAlts || []).map((a: any) => a.vrchatUserId));
+        for (const altId of vrcIds.slice(1)) {
+          if (!existingAlts.has(altId)) {
+            (user as any).vrchatAlts = [...((user as any).vrchatAlts || []), { vrchatUserId: altId, vrchatUsername: '' }];
+            existingAlts.add(altId);
+          }
+        }
+      }
       if (Array.isArray(evidence) && evidence.length > 0) {
         (user as any).evidencePhotos = [...((user as any).evidencePhotos || []), ...evidence];
       }
       user.updatedAt = new Date();
       await user.save();
 
-      await enqueueEnforcement('discord-ban', { userId, reason: banReason }, userId);
-      if (vrchatUserId) {
-        await enqueueEnforcement('vrchat-ban', { vrchatUserId, reason: banReason }, vrchatUserId);
+      // The ban case is the linking primitive: every account on it is enforced
+      // together, lifted together, and visible as one identity cluster in lookups.
+      // createOrUpdateBanCase queues discord+vrchat enforcement for every account
+      // passed, so no manual enqueue here — that would double-DM the target.
+      const banCase = await createOrUpdateBanCase({
+        reason: banReason,
+        severity: 'permanent',
+        discordAccounts: [{ discordId: userId }, ...extraDiscordIds.map((dId) => ({ discordId: dId }))],
+        vrchatAccounts: vrcIds.map((vId, i) => ({ vrchatUserId: vId, isPrimary: i === 0 })),
+        evidenceLinks: Array.isArray(evidence) ? evidence.filter(Boolean) : [],
+        bannedBy: bannedByTag
+      }, bannedByTag);
+
+      if (banCase?._id) {
+        (user as any).banCaseId = banCase._id.toString();
+        await user.save().catch(() => null);
+      }
+
+      // Registry records for extra discord accounts so user-first lookups and
+      // join gates resolve them even before case fallback logic runs.
+      for (const dId of extraDiscordIds) {
+        let altUser = await User.findOne({ id: dId });
+        if (!altUser) altUser = new User({ id: dId });
+        altUser.isBanned = true;
+        altUser.banReason = banReason;
+        (altUser as any).bannedBy = bannedByTag;
+        (altUser as any).bannedAt = new Date();
+        altUser.banType = 'permanent';
+        if (banCase?._id) (altUser as any).banCaseId = banCase._id.toString();
+        altUser.updatedAt = new Date();
+        await altUser.save().catch(() => null);
       }
 
       await new Log({
         action: 'API_GLOBAL_BAN',
-        adminId: `API:${req.apiKey.botName}`,
+        adminId: bannedByTag,
         targetId: userId,
-        details: `Global ban issued via API v2 by ${req.apiKey.botName}. Reason: ${reason}`
+        details: `Global ban issued via API v2 by ${req.apiKey.botName} (${1 + extraDiscordIds.length} Discord, ${vrcIds.length} VRChat accounts). Reason: ${reason}`
       }).save().catch(() => null);
 
       res.status(202).json({
         success: true,
         banned: true,
         userId,
+        caseNumber: banCase?.caseNumber || null,
+        linkedAccounts: { discord: 1 + extraDiscordIds.length, vrchat: vrcIds.length },
         enforcementQueued: true,
         message: 'Global ban recorded. Cross-platform enforcement is processing in the background.'
       });
@@ -751,10 +828,100 @@ export function registerApiV2Routes(app: express.Express, context: any) {
     }
   });
 
+  // Link additional accounts to a user's existing ban case. Enforcement is
+  // queued per newly-linked account only — already-banned accounts on the case
+  // are never re-notified. Requires an admin key.
+  app.post('/api/v2/bans/:userId/accounts', requireAdminScope, async (req: any, res) => {
+    try {
+      const { user, banCase: existingCase } = await findUserByQuery(req.params.userId || '');
+      if (!user) {
+        return res.status(404).json({ error: 'User not found in the BeSafe Network.' });
+      }
+      const isBanned = !!user.isBanned || !!(existingCase && existingCase.status === 'active');
+      if (!isBanned) {
+        return res.status(400).json({ error: 'User has no active ban — issue a ban first, then link accounts to it.' });
+      }
+
+      const discordIds: string[] = [];
+      for (const raw of (Array.isArray(req.body?.discordIds) ? req.body.discordIds : [])) {
+        const dId = String(raw || '').trim();
+        if (isValidDiscordSnowflake(dId) && !discordIds.includes(dId)) discordIds.push(dId);
+      }
+      const vrchatIds: string[] = [];
+      for (const raw of (Array.isArray(req.body?.vrchatUserIds) ? req.body.vrchatUserIds : [])) {
+        const vId = extractVRChatUserId(String(raw || '').trim());
+        if (vId && isValidVRChatUserId(vId) && !vrchatIds.includes(vId)) vrchatIds.push(vId);
+      }
+      if (discordIds.length === 0 && vrchatIds.length === 0) {
+        return res.status(400).json({ error: 'Provide at least one valid discordIds or vrchatUserIds entry.' });
+      }
+
+      const bannedByTag = `API:${req.apiKey.botName}`;
+
+      // Bans issued before cases existed (or by older API versions) have no case.
+      // Build a minimal one directly — deliberately NOT via createOrUpdateBanCase,
+      // which re-enforces every account passed and would re-DM the already-banned user.
+      let caseNumber = existingCase?.caseNumber || null;
+      if (!caseNumber) {
+        caseNumber = 'CASE-' + String(Math.floor(1000 + Math.random() * 9000));
+        const primaryVrc = user.vrchatUserId || '';
+        await new BanCase({
+          caseNumber,
+          title: `Ban Case ${caseNumber}`,
+          reason: user.banReason || 'Banned via API',
+          severity: user.banType === 'temporary' ? 'temporary' : 'permanent',
+          status: 'active',
+          bannedBy: (user as any).bannedBy || bannedByTag,
+          bannedAt: (user as any).bannedAt || new Date(),
+          discordAccounts: isValidDiscordSnowflake(user.id)
+            ? [{ discordId: user.id, username: (user as any).username || '', displayName: (user as any).displayName || '', avatarUrl: (user as any).avatarUrl || '', linkedAt: new Date() }]
+            : [],
+          vrchatAccounts: [
+            ...(primaryVrc ? [{ vrchatUserId: primaryVrc, vrchatUsername: user.vrchatUsername || '', isPrimary: true, linkedAt: new Date() }] : []),
+            ...(((user as any).vrchatAlts || []) as any[]).map((a) => ({ vrchatUserId: a.vrchatUserId, vrchatUsername: a.vrchatUsername || '', isPrimary: false, linkedAt: new Date() }))
+          ],
+          evidenceLinks: ((user as any).evidencePhotos || []).filter(Boolean),
+          notes: 'Case created retroactively for account linking'
+        }).save();
+        if (!(user as any).banCaseId) {
+          (user as any).banCaseId = (await BanCase.findOne({ caseNumber }).select('_id').lean())?._id?.toString();
+          await user.save().catch(() => null);
+        }
+      }
+
+      // addAccountToBanCase dedupes, updates registry user records, and queues
+      // enforcement per genuinely-new account only.
+      for (const dId of discordIds) {
+        await addAccountToBanCase(caseNumber, { type: 'discord', id: dId }, bannedByTag);
+      }
+      for (const vId of vrchatIds) {
+        await addAccountToBanCase(caseNumber, { type: 'vrchat', id: vId }, bannedByTag);
+      }
+
+      await new Log({
+        action: 'API_BAN_CASE_LINK',
+        adminId: bannedByTag,
+        targetId: caseNumber,
+        details: `Accounts linked via API v2 by ${req.apiKey.botName}: ${discordIds.length} Discord, ${vrchatIds.length} VRChat requested`
+      }).save().catch(() => null);
+
+      res.status(202).json({
+        success: true,
+        caseNumber,
+        linkedAccounts: { discord: discordIds.length, vrchat: vrchatIds.length },
+        enforcementQueued: true,
+        message: 'Accounts linked to the ban case. Enforcement is processing in the background.'
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to link accounts' });
+    }
+  });
+
   // Lift a global ban. Case-aware: lifts the whole ban case when one exists.
   app.delete('/api/v2/bans/:userId', requireAdminScope, async (req: any, res) => {
     try {
-      const userId = req.params.userId;
+      const rawUserId = req.params.userId || '';
+      const userId = extractVRChatUserId(rawUserId) || rawUserId;
       const reason = req.body?.reason;
       const unbanReason = `[API: ${req.apiKey.botName}] ${reason || 'Unbanned via Partner API'}`;
 
