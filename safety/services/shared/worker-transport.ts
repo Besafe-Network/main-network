@@ -34,6 +34,19 @@ function createRedisSocketAdapter(): { adapter: any; pubClient: RedisClientType;
 
   const pubClient = createClient(options);
   const subClient = pubClient.duplicate();
+  // Redis client errors must never surface as unhandled — during an outage the
+  // client emits constantly (reconnects, dropped queued commands). Rate-limit
+  // the logging so a dead redis doesn't flood the pod log.
+  let lastRedisErrorLog = 0;
+  const onRedisError = (label: string) => (err: any) => {
+    const now = Date.now();
+    if (now - lastRedisErrorLog > 60_000) {
+      lastRedisErrorLog = now;
+      console.error(`[Worker Socket] Redis ${label} error (further errors suppressed for 60s):`, err?.message || err);
+    }
+  };
+  pubClient.on('error', onRedisError('pub'));
+  subClient.on('error', onRedisError('sub'));
   return { adapter: createAdapter(pubClient, subClient), pubClient, subClient };
 }
 
@@ -182,9 +195,32 @@ export class WorkerSocketHub {
     return responses.map((result) => result.value);
   }
 
+  // While the redis adapter is unhealthy (outage, reconnect loop), every
+  // adapter round-trip — fetchSockets especially — queues commands that time
+  // out after 5s inside node-redis and floods unhandled rejections. Falling
+  // back to locally-connected sockets keeps the command plane working in
+  // single-node mode until redis recovers.
+  private redisDegraded(): boolean {
+    return !!this.redisPubClient && !this.redisPubClient.isReady;
+  }
+
+  private getLocalWorkers(service: WorkerService): WorkerSocket[] {
+    if (!this.io) return [];
+    try {
+      const local = (this.io as any).sockets?.sockets as Map<string, Socket> | undefined;
+      if (!local) return [];
+      return Array.from(local.values()).filter(
+        (socket) => socket.data?.workerService === service
+      ) as WorkerSocket[];
+    } catch {
+      return [];
+    }
+  }
+
   private async getWorkers(service: WorkerService): Promise<WorkerSocket[]> {
     if (!this.io) return [];
-    const sockets = await this.io.fetchSockets().catch(() => []);
+    if (this.redisDegraded()) return this.getLocalWorkers(service);
+    const sockets = await this.io.fetchSockets().catch(() => this.getLocalWorkers(service));
     return sockets.filter(
       (socket) => socket.data?.workerService === service
     ) as WorkerSocket[];

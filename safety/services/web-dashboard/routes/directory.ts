@@ -800,7 +800,7 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
             updatedAt: new Date()
           }
         },
-        { upsert: true, new: true, setDefaultsOnInsert: true }
+        { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
       );
 
       ipGeoCache.clear();
@@ -829,7 +829,7 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
         const reset = await GeoRule.findOneAndUpdate(
           { countryCode: code },
           { $set: { ...defaultRule, isCustom: false, updatedAt: new Date(), updatedBy: req.user?.username || 'admin' } },
-          { upsert: true, new: true }
+          { upsert: true, returnDocument: 'after' }
         );
         ipGeoCache.clear();
         return res.json({ success: true, rule: reset, message: `Rule for ${code} reset to system default.` });
@@ -872,7 +872,7 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
       const doc = await MaliciousDomain.findOneAndUpdate(
         { domain },
         { $set: { reason: String(reason || ''), addedBy: req.user?.username || 'admin' } },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
       await new Log({
         action: 'SCAM_DOMAIN_ADDED',
@@ -1586,7 +1586,7 @@ export function registerDirectoryRoutes(app: express.Express, context: any) {
           idPhoto: 1, // Completely remove sensitive identification data from DB after review
           facePhoto: 1 // Completely remove sensitive identification data from DB after review
         }
-      }, { new: true });
+      }, { returnDocument: 'after' });
 
       if (request) {
         if (status === 'approved') {

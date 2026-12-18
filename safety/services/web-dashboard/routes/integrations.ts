@@ -477,7 +477,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       if (secretKey !== undefined) updateData.secretKey = String(secretKey).trim();
       if (isActive !== undefined) updateData.isActive = Boolean(isActive);
 
-      const endpoint = await EnterpriseEndpoint.findByIdAndUpdate(owned._id, { $set: updateData }, { new: true });
+      const endpoint = await EnterpriseEndpoint.findByIdAndUpdate(owned._id, { $set: updateData }, { returnDocument: 'after' });
       if (!endpoint) return res.status(404).json({ error: 'Endpoint not found' });
       res.json({ success: true, endpoint: maskKeyDoc(endpoint) });
     } catch (e: any) {
@@ -578,7 +578,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
   app.post('/api/admin/api-key-requests/:id/action', authenticateToken, isAdmin, async (req: any, res) => {
     try {
       const { status } = req.body;
-      const request = await ApiKeyRequest.findByIdAndUpdate(req.params.id, { status }, { new: true });
+      const request = await ApiKeyRequest.findByIdAndUpdate(req.params.id, { status }, { returnDocument: 'after' });
       
       if (request && status === 'approved') {
         const key = `bs_${cryptoNode.randomBytes(24).toString('hex')}`;
@@ -1506,7 +1506,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       const updated = await Admin.findByIdAndUpdate(
         req.user.id,
         { $set: updateData },
-        { new: true }
+        { returnDocument: 'after' }
       ).select('-password');
       res.json({ success: true, user: updated, message: 'Profile updated successfully!' });
     } catch (e: any) {
@@ -1668,7 +1668,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
             dawnchatUsername: (dawnchatUsername || '').trim()
           }
         },
-        { new: true }
+        { returnDocument: 'after' }
       ).select('-password');
       res.json({ success: true, user: updated, message: 'DawnChat account connected!' });
     } catch (e: any) {
@@ -1699,7 +1699,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
             'dawnchatSettings.communityId': communityId || ''
           }
         },
-        { new: true }
+        { returnDocument: 'after' }
       ).select('-password');
       res.json({ success: true, dawnchatSettings: updated?.dawnchatSettings, message: 'DawnChat platform settings updated!' });
     } catch (e: any) {
@@ -1805,7 +1805,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
             lastSyncedAt: new Date()
           }
         },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (!updated) return res.status(404).json({ error: 'Group not found' });
       res.json({ success: true, group: updated, message: 'VRChat group settings updated!' });

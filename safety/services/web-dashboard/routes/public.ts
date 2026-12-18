@@ -1350,7 +1350,7 @@ const findUserByQuery = sharedFindUserByQuery;
       const user = await User.findOneAndUpdate(
         { id: req.params.id },
         { $set: { evidenceLinks: links, updatedAt: new Date() } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (!user) return res.status(404).json({ error: 'User not found' });
 
@@ -1711,7 +1711,7 @@ const findUserByQuery = sharedFindUserByQuery;
     const user = await User.findOneAndUpdate(
       { id: req.params.id },
       { $set: { banReason: reason, updatedAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (user) {
       void enqueueEnforcement('discord-ban', { userId: user.id, reason }, user.id);
@@ -1782,7 +1782,7 @@ const findUserByQuery = sharedFindUserByQuery;
       const user = await User.findOneAndUpdate(
         { id: req.params.id },
         { $set: { dangerousNotes: notes, updatedAt: new Date() } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (!user) return res.status(404).json({ error: 'User not found' });
 
@@ -1805,7 +1805,7 @@ const findUserByQuery = sharedFindUserByQuery;
       const user = await User.findOneAndUpdate(
         { id: req.params.id },
         { $set: { trustIndex: trustIndex, updatedAt: new Date() } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (!user) return res.status(404).json({ error: 'User not found' });
 
@@ -1849,7 +1849,7 @@ const findUserByQuery = sharedFindUserByQuery;
           revocationReason: reason,
           revokedAt: new Date()
         }
-      }, { new: true });
+      }, { returnDocument: 'after' });
 
       if (key) {
         const botDisplayName = key.botName || (key as any).applicationName || 'Bot';
@@ -1942,7 +1942,7 @@ const findUserByQuery = sharedFindUserByQuery;
       if (!['read', 'write', 'admin'].includes(scope)) {
         return res.status(400).json({ error: 'scope must be read, write, or admin' });
       }
-      const key = await ApiKey.findByIdAndUpdate(req.params.id, { $set: { scope } }, { new: true });
+      const key = await ApiKey.findByIdAndUpdate(req.params.id, { $set: { scope } }, { returnDocument: 'after' });
       if (!key) return res.status(404).json({ error: 'API key not found' });
 
       await new Log({

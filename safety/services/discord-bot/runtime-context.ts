@@ -96,7 +96,7 @@ export function createDiscordRuntimeContext(
             isEmailVerified: true,
             ...(matchedDiscordId ? { discordId: matchedDiscordId } : {}),
           },
-        }, { new: true });
+        }, { returnDocument: 'after' });
       }
 
       if (matchedDiscordId) {
