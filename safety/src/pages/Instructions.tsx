@@ -18,7 +18,9 @@ import {
   Terminal,
   Eye,
   Radio,
-  Volume2
+  Volume2,
+  Star,
+  Globe
 } from 'lucide-react';
 
 export default function Instructions() {
@@ -455,28 +457,28 @@ export default function Instructions() {
           </div>
         </div>
 
-        {/* CreatorPlaza Radio Section */}
+        {/* Internet Radio Section */}
         <div className="space-y-6">
           <div className="flex items-center gap-3">
             <Radio className="w-6 h-6 text-orange-500" />
-            <h2 className="text-3xl font-bold uppercase tracking-tighter">CreatorPlaza Radio</h2>
+            <h2 className="text-3xl font-bold uppercase tracking-tighter">Internet Radio</h2>
           </div>
 
           <div className="border-2 border-[#141414] bg-white p-8 space-y-6 shadow-[4px_4px_0px_0px_rgba(20,20,20,1)]">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-gray-200">
               <div>
-                <span className="font-bold text-base text-orange-600">24/7 Shoutcast Live Audio Stream</span>
+                <span className="font-bold text-base text-orange-600">Thousands of Live Stations — powered by radio-browser.info</span>
                 <p className="font-mono text-xs opacity-70 mt-1">
-                  Enjoy high quality music and live radio streaming directly in any server voice channel.
+                  Search the community radio directory and stream any station straight into your server's voice channel — music, news, talk, and genre stations from around the world.
                 </p>
               </div>
               <a
-                href="https://creatorplaza.nl/radio"
+                href="https://www.radio-browser.info"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-2 px-4 py-2 bg-orange-500 text-white font-mono text-xs font-bold uppercase tracking-wider hover:bg-orange-600 transition-colors shadow-[2px_2px_0px_0px_rgba(20,20,20,1)]"
               >
-                <Radio className="w-4 h-4" /> Open creatorplaza.nl/radio
+                <Globe className="w-4 h-4" /> Browse Station Directory
               </a>
             </div>
 
@@ -486,21 +488,23 @@ export default function Instructions() {
                   <Terminal className="w-4 h-4" /> Playback & Controls
                 </span>
                 <ul className="space-y-2 text-[11px] opacity-80">
-                  <li><code className="bg-gray-200 px-1 font-bold">/radio play [volume]</code> - Join VC and start streaming CreatorPlaza Radio</li>
-                  <li><code className="bg-gray-200 px-1 font-bold">/stop</code> or <code className="bg-gray-200 px-1 font-bold">/radio stop</code> - Stop playback and leave voice channel</li>
-                  <li><code className="bg-gray-200 px-1 font-bold">/volume &lt;1-100&gt;</code> - Adjust stream volume in real time</li>
+                  <li><code className="bg-gray-200 px-1 font-bold">/radio search &lt;query&gt;</code> - Find stations by name, genre, or keyword — play with one-click buttons</li>
+                  <li><code className="bg-gray-200 px-1 font-bold">/radio play &lt;station&gt; [volume]</code> - Join VC and stream a station by name or UUID</li>
+                  <li><code className="bg-gray-200 px-1 font-bold">/radio stop</code> or <code className="bg-gray-200 px-1 font-bold">/stop</code> - Stop playback and leave voice channel</li>
+                  <li><code className="bg-gray-200 px-1 font-bold">/radio volume &lt;1-100&gt;</code> or <code className="bg-gray-200 px-1 font-bold">/volume &lt;1-100&gt;</code> - Adjust stream volume in real time</li>
+                  <li className="text-[10px] text-gray-500 pt-1">Dropped streams reconnect automatically — the bot re-joins and resumes on its own.</li>
                 </ul>
               </div>
 
               <div className="border border-gray-200 p-4 space-y-3 bg-gray-50">
                 <span className="font-bold text-sm uppercase flex items-center gap-2 text-blue-600">
-                  <Volume2 className="w-4 h-4" /> Live Track Metadata
+                  <Star className="w-4 h-4" /> Favorites & Now Playing
                 </span>
                 <ul className="space-y-2 text-[11px] opacity-80">
-                  <li><code className="bg-gray-200 px-1 font-bold">/np</code> or <code className="bg-gray-200 px-1 font-bold">/radio np</code> - Fetch live song title, artist, listener count & cover art</li>
-                  <li className="text-[10px] text-gray-500 pt-1">
-                    Direct stream: <code className="bg-gray-100 px-1">https://stream.creatorplaza.nl/main</code>
-                  </li>
+                  <li><code className="bg-gray-200 px-1 font-bold">/radio favorite [station]</code> - Save a station — or the one currently playing — to your personal favorites</li>
+                  <li><code className="bg-gray-200 px-1 font-bold">/radio unfavorite &lt;station&gt;</code> - Remove a station from your favorites</li>
+                  <li><code className="bg-gray-200 px-1 font-bold">/favorites</code> - Browse your saved stations and play them with buttons</li>
+                  <li><code className="bg-gray-200 px-1 font-bold">/np</code> or <code className="bg-gray-200 px-1 font-bold">/radio np</code> - Show the current station and live track info</li>
                 </ul>
               </div>
             </div>
