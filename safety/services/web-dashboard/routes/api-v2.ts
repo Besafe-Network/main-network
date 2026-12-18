@@ -145,6 +145,18 @@ export function registerApiV2Routes(app: express.Express, context: any) {
     return authenticateApiKey(req, res, next);
   });
 
+  // Key introspection — any valid key can check its own effective scope.
+  // Lets integrations verify their tier without probing a mutating endpoint
+  // (e.g. partner bots confirming they actually hold an admin key).
+  app.get('/api/v2/keys/me', async (req: any, res) => {
+    res.json({
+      botName: req.apiKey.botName,
+      scope: req.apiKeyScope,
+      keyPrefix: req.apiKey.keyPrefix || null,
+      createdAt: req.apiKey.createdAt || null,
+    });
+  });
+
   // --- Helpers --------------------------------------------------------------
 
   const trustOf = (user: any, banCase: any) => {
