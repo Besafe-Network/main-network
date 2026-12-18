@@ -145,6 +145,18 @@ export function registerApiV2Routes(app: express.Express, context: any) {
     return authenticateApiKey(req, res, next);
   });
 
+  // Key introspection — any valid key can check its own effective scope.
+  // Lets integrations verify their tier without probing a mutating endpoint
+  // (e.g. partner bots confirming they actually hold an admin key).
+  app.get('/api/v2/keys/me', async (req: any, res) => {
+    res.json({
+      botName: req.apiKey.botName,
+      scope: req.apiKeyScope,
+      keyPrefix: req.apiKey.keyPrefix || null,
+      createdAt: req.apiKey.createdAt || null,
+    });
+  });
+
   // --- Helpers --------------------------------------------------------------
 
   const trustOf = (user: any, banCase: any) => {
@@ -180,6 +192,25 @@ export function registerApiV2Routes(app: express.Express, context: any) {
     }
     if (banCase) {
       for (const vc of (banCase.vrchatAccounts || [])) push(vc.vrchatUserId, vc.vrchatUsername, accounts.length === 0);
+    }
+    return accounts;
+  };
+
+  // Discord identities — the User record IS one discord id, so alts are only
+  // knowable through ban-case linkage. User id first (primary), then every
+  // discord account recorded on the ban case, deduped. Snowflake-shaped ids
+  // only: user.id can occasionally be a usr_ fallback when no discord account
+  // was ever linked, and that is not a discord account.
+  const collectDiscordAccounts = (user: any, banCase: any) => {
+    const accounts: any[] = [];
+    const push = (discordId: string, username: string, isPrimary: boolean) => {
+      if (!discordId || !/^\d{15,25}$/.test(discordId)) return;
+      if (accounts.some(a => a.discordId === discordId)) return;
+      accounts.push({ discordId, username: username || '', isPrimary });
+    };
+    if (user) push(user.id, user.username || user.tag, true);
+    if (banCase) {
+      for (const d of (banCase.discordAccounts || [])) push(d.discordId, d.username || d.displayName, accounts.length === 0);
     }
     return accounts;
   };
@@ -281,6 +312,7 @@ export function registerApiV2Routes(app: express.Express, context: any) {
         },
         unbanHistory: user.unbanHistory || [],
         vrchatAccounts: collectVRChatAccounts(user, banCase),
+        discordAccounts: collectDiscordAccounts(user, banCase),
         watchlistUrl: isEffectivelyDangerous ? `/watchlist/${banCase?.caseNumber || user.id}` : null
       });
     } catch (e) {
