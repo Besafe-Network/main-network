@@ -12,6 +12,7 @@ import {
   ApiKey,
   ApiKeyRequest,
   Log,
+  MaliciousDomain,
   escapeRegex,
   safeSaveAppeal,
   extractVRChatUserId,
@@ -63,6 +64,27 @@ function exactAge(dob: Date): number {
   const monthDiff = now.getMonth() - dob.getMonth();
   if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < dob.getDate())) age--;
   return age;
+}
+
+// Short-TTL cache for the scam-domain blocklist — the check endpoint scans
+// every host against the full list, so per-request full-table reads don't
+// scale. Invalidated on submission; a 30s TTL covers writes from other paths.
+const SCAM_DOMAIN_CACHE_TTL_MS = 30_000;
+let scamDomainCache: any[] | null = null;
+let scamDomainCacheAt = 0;
+
+async function getScamDomainRows(): Promise<any[]> {
+  const now = Date.now();
+  if (scamDomainCache && now - scamDomainCacheAt < SCAM_DOMAIN_CACHE_TTL_MS) {
+    return scamDomainCache;
+  }
+  scamDomainCache = await MaliciousDomain.find().select('domain reason createdAt').lean();
+  scamDomainCacheAt = now;
+  return scamDomainCache as any[];
+}
+
+function invalidateScamDomainCache() {
+  scamDomainCacheAt = 0;
 }
 
 export function registerApiV2Routes(app: express.Express, context: any) {
@@ -968,6 +990,192 @@ export function registerApiV2Routes(app: express.Express, context: any) {
   });
 
   // Submit a safety report.
+  // Submit scam/phishing domains to the network blocklist — bulk, up to 50 per
+  // call. Every protected guild blocks these domains within ~60s of acceptance.
+  // High-value legitimate apexes are refuse-listed: blocking is host-wide with
+  // subdomain coverage, so accepting discord.com or vercel.app would either
+  // censor a platform or be useless anyway. Subdomains of those platforms stay
+  // submittable on purpose — scam pages are commonly hosted on them.
+  const DOMAIN_REFUSE_LIST = new Set([
+    'discord.com', 'discord.gg', 'discordapp.com', 'discordapp.net',
+    'google.com', 'youtube.com', 'gmail.com',
+    'steamcommunity.com', 'steampowered.com', 'steamstatic.com',
+    'twitter.com', 'x.com', 'facebook.com', 'instagram.com', 'tiktok.com',
+    'github.com', 'github.io', 'microsoft.com', 'apple.com', 'amazon.com',
+    'paypal.com', 'vrchat.com', 'besafe-network.com',
+    'vercel.app', 'netlify.app', 'webflow.io', 'cloudflare.com'
+  ]);
+
+  const normalizeScamDomain = (raw: string) => {
+    return String(raw || '').trim().toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/^www\./, '')
+      .split('/')[0]
+      .split('?')[0]
+      .split(':')[0];
+  };
+
+  app.post('/api/v2/scam-domains', requireWriteScope, submissionLimiter, async (req: any, res) => {
+    try {
+      const input = Array.isArray(req.body?.domains) ? req.body.domains : (req.body?.domain ? [req.body.domain] : []);
+      if (input.length === 0) {
+        return res.status(400).json({ error: 'Provide domains as a non-empty array (or a single domain string).' });
+      }
+      if (input.length > 50) {
+        return res.status(400).json({ error: 'Maximum 50 domains per request.' });
+      }
+      const reason = String(req.body?.reason || '').slice(0, 500);
+      const addedByTag = `API:${req.apiKey.botName}`;
+
+      const added: string[] = [];
+      const duplicates: string[] = [];
+      const rejected: Array<{ input: string, error: string }> = [];
+      const seen = new Set<string>();
+
+      for (const rawEntry of input) {
+        const domain = normalizeScamDomain(rawEntry);
+        if (!domain || seen.has(domain)) continue;
+        seen.add(domain);
+
+        if (!/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/.test(domain) || domain.length > 253) {
+          rejected.push({ input: String(rawEntry).slice(0, 100), error: 'invalid domain format' });
+          continue;
+        }
+        if (DOMAIN_REFUSE_LIST.has(domain)) {
+          rejected.push({ input: domain, error: 'protected platform — cannot be network-blocked' });
+          continue;
+        }
+
+        const existing = await MaliciousDomain.findOne({ domain }).select('_id').lean();
+        if (existing) {
+          duplicates.push(domain);
+          continue;
+        }
+
+        try {
+          await new MaliciousDomain({ domain, reason, addedBy: addedByTag }).save();
+          added.push(domain);
+        } catch (saveErr: any) {
+          // Unique-index race with a concurrent submission — treat as duplicate.
+          if (saveErr?.code === 11000) duplicates.push(domain);
+          else throw saveErr;
+        }
+      }
+
+      if (added.length) {
+        await new Log({
+          action: 'API_SCAM_DOMAINS_ADDED',
+          adminId: addedByTag,
+          targetId: added[0],
+          details: `${added.length} scam domain(s) submitted via API v2 by ${req.apiKey.botName}: ${added.slice(0, 10).join(', ')}${added.length > 10 ? '…' : ''}${reason ? ` — Reason: ${reason}` : ''}`
+        }).save().catch(() => null);
+      }
+
+      if (added.length) invalidateScamDomainCache();
+
+      res.status(202).json({
+        success: true,
+        submitted: added.length,
+        duplicates: duplicates.length,
+        rejected,
+        domains: added,
+        message: added.length
+          ? `${added.length} domain(s) are now propagating to every protected guild (live within ~60s).`
+          : 'No new domains accepted — see duplicates/rejected for details.'
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to submit scam domains' });
+    }
+  });
+
+  // Check links against the network scam blocklist — read-tier companion to the
+  // submit endpoint. Two modes in one route:
+  //   links: [...]  — per-entry verdicts with exact/subdomain match detail
+  //   text: "..."   — free message text; hostnames extracted with the same
+  //                   zero-width-resistant logic the enforcement scanner uses,
+  //                   only blocked matches reported
+  // Matching mirrors enforcement exactly: exact host or any subdomain of a
+  // listed domain counts as blocked.
+  app.post('/api/v2/scam-domains/check', submissionLimiter, async (req: any, res) => {
+    try {
+      const rows = await getScamDomainRows();
+      const findMatch = (host: string) => {
+        for (const entry of rows) {
+          if (host === (entry as any).domain) return { entry, matchType: 'exact' as const };
+          if (host.endsWith('.' + (entry as any).domain)) return { entry, matchType: 'subdomain' as const };
+        }
+        return null;
+      };
+      const stripZeroWidth = (v: string) => v.replace(/[\u200B\u200C\u200D\uFEFF]/g, '');
+
+      // ---- free-text mode ----
+      if (typeof req.body?.text === 'string' && req.body.text.trim()) {
+        const text = stripZeroWidth(req.body.text).slice(0, 4000);
+        const URLISH = /(?:https?:\/\/)?((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,})(?:\/[^\s]*)?/gi;
+        const hosts: string[] = [];
+        let m: RegExpExecArray | null;
+        while ((m = URLISH.exec(text)) !== null) {
+          const host = m[1].toLowerCase();
+          if (!hosts.includes(host)) hosts.push(host);
+        }
+        const blocked = hosts.map((host) => {
+          const hit = findMatch(host);
+          if (!hit) return null;
+          return {
+            domain: host,
+            isBlocked: true,
+            matchedDomain: (hit.entry as any).domain,
+            matchType: hit.matchType,
+            reason: (hit.entry as any).reason || null,
+            since: (hit.entry as any).createdAt || null
+          };
+        }).filter(Boolean);
+        return res.json({
+          mode: 'text',
+          hostsScanned: hosts.length,
+          isBlocked: blocked.length > 0,
+          blockedCount: blocked.length,
+          blocked
+        });
+      }
+
+      // ---- links-array mode ----
+      const input = Array.isArray(req.body?.links) ? req.body.links : (req.body?.link ? [req.body.link] : []);
+      if (input.length === 0) {
+        return res.status(400).json({ error: 'Provide links as a non-empty array (or a single link string, or text for free-text scanning).' });
+      }
+      if (input.length > 100) {
+        return res.status(400).json({ error: 'Maximum 100 links per request.' });
+      }
+
+      const results = input.slice(0, 100).map((rawEntry: any) => {
+        const original = String(rawEntry || '').slice(0, 300);
+        const host = stripZeroWidth(normalizeScamDomain(original));
+        if (!host) {
+          return { input: original, domain: '', isBlocked: false, matchedDomain: null, matchType: null, error: 'no hostname found' };
+        }
+        const hit = findMatch(host);
+        return {
+          input: original,
+          domain: host,
+          isBlocked: !!hit,
+          matchedDomain: hit ? (hit.entry as any).domain : null,
+          matchType: hit ? hit.matchType : null,
+          ...(hit ? { reason: (hit.entry as any).reason || null, since: (hit.entry as any).createdAt || null } : {})
+        };
+      });
+
+      res.json({
+        mode: 'links',
+        count: results.length,
+        blockedCount: results.filter((r: any) => r.isBlocked).length,
+        results
+      });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to check links' });
+    }
+  });
+
   app.post('/api/v2/reports', requireWriteScope, submissionLimiter, async (req: any, res) => {
     try {
       const { targetUserId, reporterUserId, reason, evidence } = req.body;
