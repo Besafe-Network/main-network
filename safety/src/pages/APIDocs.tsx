@@ -29,7 +29,10 @@ import {
   ExternalLink,
   Shield,
   BookOpen,
-  Package
+  Package,
+  FileJson,
+  FileCode2,
+  Braces
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
@@ -88,7 +91,8 @@ export default function APIDocs() {
     'Reports & Appeals', 
     'Enforcement', 
     'Custom Banlists', 
-    'Guild Node Management'
+    'Guild Node Management',
+    'Scam Link Defense'
   ];
 
   const endpoints: EndpointDoc[] = [
@@ -1168,6 +1172,81 @@ if check["isThreat"]:
           <p className="font-mono text-xs text-zinc-500 uppercase">Response Formats</p>
           <p className="text-xl font-mono font-black">JSON & CSV</p>
           <p className="font-mono text-[10px] text-zinc-400 mt-1">RFC 8259 Standard</p>
+        </div>
+      </div>
+
+      {/* OpenAPI 3.1 Specification */}
+      <div className="bg-white dark:bg-[#1A1A1A] p-6 border-2 border-[#141414] dark:border-[#3F3F46] shadow-[-6px_6px_0px_0px_rgba(20,20,20,1)] space-y-5">
+        <div className="flex items-center gap-3">
+          <div className="p-2 bg-red-100 dark:bg-red-900/40 border border-red-500">
+            <Braces className="w-5 h-5 text-red-600 dark:text-red-400" />
+          </div>
+          <div>
+            <h3 className="font-mono font-bold text-base uppercase">OpenAPI 3.1 Specification</h3>
+            <p className="font-mono text-xs text-zinc-500">The entire v2 surface, machine-readable — no key required</p>
+          </div>
+        </div>
+        <p className="font-mono text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed">
+          Every endpoint on this page is described in a canonical OpenAPI 3.1 document — scopes, request bodies,
+          response shapes, and error codes included. Import it into <strong>Swagger UI</strong>, <strong>Postman</strong>,
+          or <strong>Insomnia</strong> for interactive exploration, or feed it to a code generator
+          (<code className="bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5">openapi-generator</code>,{' '}
+          <code className="bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5">openapi-typescript</code>) to scaffold
+          typed clients in any language. Both formats serve identical content with permissive CORS, so browser-based
+          tooling can fetch them directly.
+        </p>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="bg-zinc-900 text-zinc-200 p-3 font-mono text-xs rounded border border-zinc-800 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <FileJson className="w-4 h-4 text-green-400 flex-shrink-0" />
+              <a href={`${baseUrl}/api/v2/openapi.json`} target="_blank" rel="noreferrer" className="truncate hover:text-red-400 underline decoration-zinc-600 underline-offset-2">
+                {baseUrl}/api/v2/openapi.json
+              </a>
+            </div>
+            <button
+              onClick={() => handleCopy(`${baseUrl}/api/v2/openapi.json`, 'openapi-json')}
+              className="p-1 hover:text-white flex-shrink-0"
+              title="Copy JSON spec URL"
+            >
+              {copiedId === 'openapi-json' ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+          <div className="bg-zinc-900 text-zinc-200 p-3 font-mono text-xs rounded border border-zinc-800 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <FileCode2 className="w-4 h-4 text-amber-400 flex-shrink-0" />
+              <a href={`${baseUrl}/api/v2/openapi.yaml`} target="_blank" rel="noreferrer" className="truncate hover:text-red-400 underline decoration-zinc-600 underline-offset-2">
+                {baseUrl}/api/v2/openapi.yaml
+              </a>
+            </div>
+            <button
+              onClick={() => handleCopy(`${baseUrl}/api/v2/openapi.yaml`, 'openapi-yaml')}
+              className="p-1 hover:text-white flex-shrink-0"
+              title="Copy YAML spec URL"
+            >
+              {copiedId === 'openapi-yaml' ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+        </div>
+        <div className="bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-3 space-y-2">
+          <p className="font-mono text-[11px] font-bold uppercase text-zinc-500">Quickstart — no install viewers</p>
+          <div className="font-mono text-xs text-zinc-700 dark:text-zinc-300 space-y-1.5">
+            <p>
+              <strong>Swagger UI:</strong>{' '}
+              <a
+                href={`https://petstore.swagger.io/?url=${encodeURIComponent(`${baseUrl}/api/v2/openapi.json`)}`}
+                target="_blank"
+                rel="noreferrer"
+                className="text-red-600 dark:text-red-400 underline underline-offset-2 break-all"
+              >
+                open this spec in the hosted explorer →
+              </a>
+            </p>
+            <p><strong>Postman / Insomnia:</strong> Import → paste the JSON or YAML URL above.</p>
+            <p>
+              <strong>TypeScript types:</strong>{' '}
+              <code className="bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5 text-[11px]">npx openapi-typescript {`${baseUrl}/api/v2/openapi.json`} -o besafe-api.d.ts</code>
+            </p>
+          </div>
         </div>
       </div>
 

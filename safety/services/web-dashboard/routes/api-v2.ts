@@ -25,6 +25,7 @@ import { hashSecret } from '../../shared/crypto-utils';
 import { enqueueEnforcement } from '../enforcement-queue';
 import { submissionLimiter } from '../../shared/rate-limit';
 import { notifyAdmins } from '../../shared/email';
+import { getOpenApiJson, getOpenApiYaml } from '../openapi-spec';
 
 // ---------------------------------------------------------------------------
 // BeSafe Network Developer API v2
@@ -165,11 +166,26 @@ export function registerApiV2Routes(app: express.Express, context: any) {
     next();
   };
 
-  // Key application endpoints stay open so new developers can apply.
+  // Key application endpoints stay open so new developers can apply — and the
+  // OpenAPI spec stays open so integrators can fetch it before they hold a key.
   app.use('/api/v2', (req: any, res: any, next: any) => {
     const subPath = (req.path || '').toLowerCase().replace(/\/+$/, '') || '/';
-    if (subPath === '/keys/apply' || subPath === '/keys/status') return next();
+    if (subPath === '/keys/apply' || subPath === '/keys/status' || subPath === '/openapi.json' || subPath === '/openapi.yaml') return next();
     return authenticateApiKey(req, res, next);
+  });
+
+  // OpenAPI 3.1 specification — public, CORS-open so browser-based tooling
+  // (Swagger UI, Postman web, editors) can import it cross-origin. The spec
+  // object is bundled into the server artifact, so no file paths are involved.
+  app.get('/api/v2/openapi.json', (_req: any, res: any) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.type('application/json').send(getOpenApiJson());
+  });
+  app.get('/api/v2/openapi.yaml', (_req: any, res: any) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.type('application/yaml').send(getOpenApiYaml());
   });
 
   // Key introspection — any valid key can check its own effective scope.
