@@ -362,20 +362,26 @@ async function scanMessageForScamLinks(message: any) {
   }
   if (!hit) return;
 
-  // Staff and moderators are trusted to post links (e.g. for review).
+  // Staff are exempt from PUNISHMENT but never from deletion. Two reasons:
+  // a compromised mod account must not get a free phishing pass (mod tokens
+  // are exactly what phishing crews target), and a fully-invisible exemption
+  // makes the feature untestable by the admins most likely to test it.
+  // Reviewing domains belongs in the dashboard or partner bot, not live chat.
+  let staffExempt = false;
   try {
     const member = message.member || await message.guild.members.fetch(message.author.id).catch(() => null);
-    if (member?.permissions?.has?.(PermissionFlagsBits.ManageMessages)) return;
+    staffExempt = !!member?.permissions?.has?.(PermissionFlagsBits.ManageMessages);
   } catch {}
 
   const action = settings.scamLinkAction || 'delete';
-  await recordSecurityEvent(message.guild.id, 'scam_link', message.author.id, `domain ${hit.domain}, action ${action}`);
+  console.log(`[GuildSecurity] Scam link hit in guild ${message.guild.id}: ${hit.domain} posted by ${message.author.id} in #${message.channel.id} — action ${action}${staffExempt ? ' (staff: delete-only)' : ''}`);
+  await recordSecurityEvent(message.guild.id, 'scam_link', message.author.id, `domain ${hit.domain}, action ${action}${staffExempt ? ', staff-exempt from punishment' : ''}`);
 
   try { await MaliciousDomain.updateOne({ domain: hit.domain }, { $inc: { hits: 1 } }); } catch {}
 
   try { await message.delete().catch(() => null); } catch {}
 
-  if (action === 'timeout' || action === 'kick') {
+  if ((action === 'timeout' || action === 'kick') && !staffExempt) {
     try {
       const member = await message.guild.members.fetch(message.author.id).catch(() => null);
       if (member && member.id !== message.guild.ownerId && member.moderatable) {
@@ -395,7 +401,7 @@ async function scanMessageForScamLinks(message: any) {
 
   const fullGuildData = await Guild.findOne({ id: message.guild.id }).lean().catch(() => null);
   await staffAlert(message.guild, fullGuildData,
-    `🛡️ **Scam link blocked**: <@${message.author.id}> posted \`${hit.domain}\` in <#${message.channel.id}>.\nAction: ${action}. This domain is flagged network-wide${hit.reason ? ` - ${hit.reason}` : ''}.`);
+    `🛡️ **Scam link blocked**: <@${message.author.id}> posted \`${hit.domain}\` in <#${message.channel.id}>.\nAction: ${staffExempt ? 'delete (staff member — no punishment)' : action}. This domain is flagged network-wide${hit.reason ? ` - ${hit.reason}` : ''}.`);
 }
 
 // ---------------------------------------------------------------------------

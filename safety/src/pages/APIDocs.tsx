@@ -46,7 +46,7 @@ interface EndpointDoc {
   method: 'GET' | 'POST' | 'DELETE' | 'PUT';
   path: string;
   title: string;
-  category: 'User Safety' | 'Age Verification' | 'Threat Watchlist' | 'Reports & Appeals' | 'Enforcement' | 'Custom Banlists' | 'Guild Node Management';
+  category: 'User Safety' | 'Age Verification' | 'Threat Watchlist' | 'Reports & Appeals' | 'Enforcement' | 'Custom Banlists' | 'Guild Node Management' | 'Scam Link Defense';
   requiresAuth?: boolean;
   description: string;
   params: EndpointParam[];
@@ -488,6 +488,71 @@ export default function APIDocs() {
   "success": true,
   "appealId": "67a1b2c3d4e5f6a7b8c9d0e1",
   "accessToken": "9f8e7d6c5b4a..."
+}`
+    },
+    // --- Scam Link Defense ---
+    {
+      id: 'post-scam-domains',
+      method: 'POST',
+      path: '/api/v2/scam-domains',
+      defaultSamplePath: '/api/v2/scam-domains',
+      title: 'Submit Scam Domains',
+      category: 'Scam Link Defense',
+      requiresAuth: true,
+      description: 'Submit scam/phishing domains to the network blocklist — up to 50 per call. Every protected guild blocks these domains within ~60 seconds of acceptance. Domains are normalized server-side (protocol, www, paths and ports stripped). High-value legitimate platform apexes (discord.com, vercel.app, etc.) are refuse-listed and returned in rejected — subdomains of those platforms remain submittable since scam pages are commonly hosted on them. Requires a read/write or admin key.',
+      params: [
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Read/write Developer API Key' },
+        { name: 'domains', type: 'array', location: 'body', required: true, description: 'Domains or full URLs — max 50 per request' },
+        { name: 'reason', type: 'string', location: 'body', required: false, description: 'Audit reason recorded with the submission' }
+      ],
+      sampleBody: { domains: ["fake-steam-login.com", "https://phish-example.net/claim", "nitro-gift.xyz"], reason: "Phishing campaign reported in our server" },
+      responseSchema: `{
+  "success": true,
+  "submitted": 2,
+  "duplicates": 1,
+  "rejected": [],
+  "domains": ["fake-steam-login.com", "phish-example.net"],
+  "message": "2 domain(s) are now propagating to every protected guild (live within ~60s)."
+}`
+    },
+    {
+      id: 'post-scam-domains-check',
+      method: 'POST',
+      path: '/api/v2/scam-domains/check',
+      defaultSamplePath: '/api/v2/scam-domains/check',
+      title: 'Check Links Against Blocklist',
+      category: 'Scam Link Defense',
+      requiresAuth: true,
+      description: 'Check links or free message text against the network scam blocklist. Matching mirrors enforcement exactly: an exact host or any subdomain of a listed domain counts as blocked. Pass links[] for per-entry verdicts, or text for free message scanning — hostnames are extracted with the same zero-width-obfuscation-resistant logic the enforcement scanner uses and only blocked matches are returned. Any key tier, including read-only.',
+      params: [
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Any Developer API Key tier' },
+        { name: 'links', type: 'array', location: 'body', required: false, description: 'Links/domains to check individually — max 100' },
+        { name: 'text', type: 'string', location: 'body', required: false, description: 'Free message text — scanned for blocked hosts (alternative to links)' }
+      ],
+      sampleBody: { links: ["https://fake-steam-login.com/claim", "discord.com", "evil.phish-example.net"] },
+      responseSchema: `{
+  "mode": "links",
+  "count": 3,
+  "blockedCount": 2,
+  "results": [
+    {
+      "input": "https://fake-steam-login.com/claim",
+      "domain": "fake-steam-login.com",
+      "isBlocked": true,
+      "matchedDomain": "fake-steam-login.com",
+      "matchType": "exact",
+      "reason": "Phishing campaign",
+      "since": "2026-01-15T10:30:00Z"
+    },
+    { "input": "discord.com", "domain": "discord.com", "isBlocked": false, "matchedDomain": null, "matchType": null },
+    {
+      "input": "evil.phish-example.net",
+      "domain": "evil.phish-example.net",
+      "isBlocked": true,
+      "matchedDomain": "phish-example.net",
+      "matchType": "subdomain"
+    }
+  ]
 }`
     },
     // --- Custom Banlists ---
