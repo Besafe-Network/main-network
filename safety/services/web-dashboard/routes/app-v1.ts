@@ -87,6 +87,30 @@ function computeAge(dob: any): number | null {
   return Math.floor((Date.now() - t) / (365.25 * 24 * 60 * 60 * 1000));
 }
 
+// Images ride inside messages as compressed base64 data URLs — same storage
+// model as verification documents. Caps keep ticket documents far below the
+// 16MB mongo ceiling: 4 images per message at ~3.5M chars each worst case.
+const ATTACHMENT_MAX_COUNT = 4;
+const ATTACHMENT_MAX_CHARS = 3_500_000;
+function validateAttachments(input: any): { ok: boolean; list: string[]; error?: string } {
+  if (input == null) return { ok: true, list: [] };
+  if (!Array.isArray(input)) return { ok: false, list: [], error: 'attachments must be an array' };
+  if (input.length > ATTACHMENT_MAX_COUNT) {
+    return { ok: false, list: [], error: `Maximum ${ATTACHMENT_MAX_COUNT} images per message` };
+  }
+  const out: string[] = [];
+  for (const item of input) {
+    if (typeof item !== 'string' || !/^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(item)) {
+      return { ok: false, list: [], error: 'Images must be base64 data URLs (png, jpeg, webp, or gif)' };
+    }
+    if (item.length > ATTACHMENT_MAX_CHARS) {
+      return { ok: false, list: [], error: 'An image is too large — compress or crop it and try again' };
+    }
+    out.push(item);
+  }
+  return { ok: true, list: out };
+}
+
 function ticketMessages(ticket: any) {
   return (ticket.messages || []).map((m: any) => ({
     sender: m.sender,
@@ -355,8 +379,12 @@ export function registerAppV1Routes(app: express.Express, context: any) {
 
   app.post('/api/v1/app/reports/:id/reply', authenticateToken, async (req: any, res) => {
     try {
-      const { content } = req.body || {};
-      if (!content || !String(content).trim()) return res.status(400).json({ error: 'Message content required' });
+      const { content, attachments } = req.body || {};
+      const att = validateAttachments(attachments);
+      if (!att.ok) return res.status(400).json({ error: att.error });
+      if ((!content || !String(content).trim()) && att.list.length === 0) {
+        return res.status(400).json({ error: 'Message content or an image required' });
+      }
 
       const report = await Report.findById(req.params.id);
       if (!report) return res.status(404).json({ error: 'Report not found' });
@@ -366,7 +394,7 @@ export function registerAppV1Routes(app: express.Express, context: any) {
         || report.reporterUserId === String(req.user.id);
       if (!isOwner) return res.status(403).json({ error: 'Not your report' });
 
-      report.messages.push({ sender: 'user', content: String(content).trim().slice(0, 4000), attachments: [], timestamp: new Date() } as any);
+      report.messages.push({ sender: 'user', content: String(content || '').trim().slice(0, 4000), attachments: att.list, timestamp: new Date() } as any);
       await report.save();
       res.json({ success: true });
     } catch (e) {
@@ -465,8 +493,12 @@ export function registerAppV1Routes(app: express.Express, context: any) {
 
   app.post('/api/v1/app/appeals/:id/reply', authenticateToken, async (req: any, res) => {
     try {
-      const { content } = req.body || {};
-      if (!content || !String(content).trim()) return res.status(400).json({ error: 'Message content required' });
+      const { content, attachments } = req.body || {};
+      const att = validateAttachments(attachments);
+      if (!att.ok) return res.status(400).json({ error: att.error });
+      if ((!content || !String(content).trim()) && att.list.length === 0) {
+        return res.status(400).json({ error: 'Message content or an image required' });
+      }
 
       const appeal = await Appeal.findById(req.params.id);
       if (!appeal) return res.status(404).json({ error: 'Appeal not found' });
@@ -476,7 +508,7 @@ export function registerAppV1Routes(app: express.Express, context: any) {
         || appeal.userId === String(req.user.id);
       if (!isOwner) return res.status(403).json({ error: 'Not your appeal' });
 
-      appeal.messages.push({ sender: 'user', content: String(content).trim().slice(0, 4000), attachments: [], timestamp: new Date() } as any);
+      appeal.messages.push({ sender: 'user', content: String(content || '').trim().slice(0, 4000), attachments: att.list, timestamp: new Date() } as any);
       await appeal.save();
       res.json({ success: true });
     } catch (e) {
@@ -965,11 +997,15 @@ export function registerAppV1Routes(app: express.Express, context: any) {
 
   app.post('/api/v1/app/admin/reports/:id/message', authenticateToken, isModOrAdmin, async (req: any, res) => {
     try {
-      const { content } = req.body || {};
-      if (!content || !String(content).trim()) return res.status(400).json({ error: 'Message content required' });
+      const { content, attachments } = req.body || {};
+      const att = validateAttachments(attachments);
+      if (!att.ok) return res.status(400).json({ error: att.error });
+      if ((!content || !String(content).trim()) && att.list.length === 0) {
+        return res.status(400).json({ error: 'Message content or an image required' });
+      }
       const report = await Report.findById(req.params.id);
       if (!report) return res.status(404).json({ error: 'Report not found' });
-      report.messages.push({ sender: 'admin', content: String(content).trim().slice(0, 4000), attachments: [], timestamp: new Date() } as any);
+      report.messages.push({ sender: 'admin', content: String(content || '').trim().slice(0, 4000), attachments: att.list, timestamp: new Date() } as any);
       await report.save();
       res.json({ success: true });
     } catch (e) {
@@ -1090,11 +1126,15 @@ export function registerAppV1Routes(app: express.Express, context: any) {
 
   app.post('/api/v1/app/admin/appeals/:id/message', authenticateToken, isModOrAdmin, async (req: any, res) => {
     try {
-      const { content } = req.body || {};
-      if (!content || !String(content).trim()) return res.status(400).json({ error: 'Message content required' });
+      const { content, attachments } = req.body || {};
+      const att = validateAttachments(attachments);
+      if (!att.ok) return res.status(400).json({ error: att.error });
+      if ((!content || !String(content).trim()) && att.list.length === 0) {
+        return res.status(400).json({ error: 'Message content or an image required' });
+      }
       const appeal = await Appeal.findById(req.params.id);
       if (!appeal) return res.status(404).json({ error: 'Appeal not found' });
-      appeal.messages.push({ sender: 'admin', content: String(content).trim().slice(0, 4000), attachments: [], timestamp: new Date() } as any);
+      appeal.messages.push({ sender: 'admin', content: String(content || '').trim().slice(0, 4000), attachments: att.list, timestamp: new Date() } as any);
       await appeal.save();
       res.json({ success: true });
     } catch (e) {
