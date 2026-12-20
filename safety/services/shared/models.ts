@@ -189,6 +189,12 @@ export const adminSchema = new mongoose.Schema({
   avatarUrl: { type: String, default: "" },
   bio: { type: String, default: "" },
   discordId: String,
+  discordUsername: { type: String, default: "" },
+  discordAlts: [{
+    discordId: { type: String, required: true },
+    discordUsername: String,
+    linkedAt: { type: Date, default: Date.now }
+  }],
   vrchatUserId: { type: String, default: "" },
   vrchatUsername: { type: String, default: "" },
   vrchatAlts: [{
@@ -869,6 +875,81 @@ export function getAllVRChatAccounts(user: any) {
     }
   }
   return list;
+}
+
+export function getAllDiscordAccounts(user: any): Array<{ discordId: string; discordUsername: string }> {
+  const list: Array<{ discordId: string; discordUsername: string }> = [];
+  if (user?.discordId) {
+    list.push({ discordId: String(user.discordId), discordUsername: user.discordUsername || '' });
+  }
+  if (Array.isArray(user?.discordAlts)) {
+    for (const alt of user.discordAlts) {
+      if (alt?.discordId && !list.some((x) => x.discordId === String(alt.discordId))) {
+        list.push({ discordId: String(alt.discordId), discordUsername: alt.discordUsername || '' });
+      }
+    }
+  }
+  return list;
+}
+
+// Multi-account discord linking — mirrors the VRChat completion semantics.
+// First link becomes the primary discordId; subsequent links land in discordAlts.
+// Ownership is exclusive: the id is stripped from every other dashboard account
+// (both primary fields and alt arrays) before placement.
+export async function applyDiscordLink(options: {
+  adminId: string;
+  discordId: string;
+  discordUsername?: string;
+}): Promise<{ placement: 'primary' | 'alt' | 'already'; }> {
+  const adminId = String(options.adminId || '').trim();
+  const discordId = String(options.discordId || '').trim();
+  const discordUsername = String(options.discordUsername || '').trim();
+  if (!adminId || !discordId) return { placement: 'already' };
+
+  // Exclusivity — a discord identity belongs to exactly one dashboard account
+  await Admin.updateMany(
+    { discordId, _id: { $ne: adminId } },
+    { $unset: { discordId: 1 }, $set: { updatedAt: new Date() } },
+  ).catch(() => null);
+  await Admin.updateMany(
+    { 'discordAlts.discordId': discordId, _id: { $ne: adminId } },
+    { $pull: { discordAlts: { discordId } } as any, $set: { updatedAt: new Date() } },
+  ).catch(() => null);
+
+  const admin = await Admin.findById(adminId).select('discordId discordUsername discordAlts').catch(() => null);
+  if (!admin) return { placement: 'already' };
+
+  const primary = String((admin as any).discordId || '').trim();
+  const alreadyAlt = (Array.isArray((admin as any).discordAlts) ? (admin as any).discordAlts : [])
+    .some((a: any) => String(a?.discordId || '') === discordId);
+
+  if (primary === discordId || alreadyAlt) {
+    // Refresh the stored username if we learned a better one
+    if (discordUsername) {
+      if (primary === discordId && !(admin as any).discordUsername) {
+        await Admin.findByIdAndUpdate(adminId, { $set: { discordUsername } }).catch(() => null);
+      } else if (alreadyAlt) {
+        await Admin.updateOne(
+          { _id: adminId, 'discordAlts.discordId': discordId },
+          { $set: { 'discordAlts.$.discordUsername': discordUsername } },
+        ).catch(() => null);
+      }
+    }
+    return { placement: 'already' };
+  }
+
+  if (!primary) {
+    await Admin.findByIdAndUpdate(adminId, {
+      $set: { discordId, discordUsername: discordUsername || (admin as any).discordUsername || '', updatedAt: new Date() },
+    }).catch(() => null);
+    return { placement: 'primary' };
+  }
+
+  await Admin.findByIdAndUpdate(adminId, {
+    $push: { discordAlts: { discordId, discordUsername, linkedAt: new Date() } },
+    $set: { updatedAt: new Date() },
+  }).catch(() => null);
+  return { placement: 'alt' };
 }
 
 export function parseVRChatAccountString(input: string): Array<{ vrchatUserId: string; vrchatUsername: string }> {

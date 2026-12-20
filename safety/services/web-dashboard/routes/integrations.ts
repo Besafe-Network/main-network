@@ -1,5 +1,5 @@
 import express from 'express';
-import { escapeRegex, toHttpUrlOrEmpty } from '../../shared/models';
+import { applyDiscordLink, escapeRegex, toHttpUrlOrEmpty } from '../../shared/models';
 import { invalidateCustomBanlistCache } from '../../shared/custom-banlist-cache';
 import { generateCodeFromAlphabet, hashSecret } from '../../shared/crypto-utils';
 import { getJwtSecret } from '../../shared/jwt-secret';
@@ -1365,7 +1365,8 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         return res.status(400).json({ error: `This code (${linkData.code}) was generated on the web. Run "/link code: ${linkData.code}" in Discord to complete linking.` });
       }
 
-      await Admin.findByIdAndUpdate(req.user.id, { $set: { discordId: linkData.discordId } });
+      const discordUsername = (await User.findOne({ id: linkData.discordId }).select('username').lean().catch(() => null))?.username || '';
+      await applyDiscordLink({ adminId: String(req.user.id), discordId: String(linkData.discordId), discordUsername });
       await LinkCode.deleteOne({ _id: linkData._id });
 
       // Auto-verify if the newly linked Discord user is verified

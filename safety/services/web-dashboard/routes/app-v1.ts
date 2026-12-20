@@ -58,9 +58,16 @@ function publicProfile(admin: any) {
     avatarUrl: admin.avatarUrl || '',
     role: admin.role || 'user',
     discordId: admin.discordId || null,
+    discordUsername: admin.discordUsername || '',
+    discordAlts: (admin.discordAlts || []).map((a: any) => ({
+      discordId: a.discordId,
+      discordUsername: a.discordUsername || '',
+      linkedAt: a.linkedAt || null,
+    })),
     isAgeVerified: !!admin.isAgeVerified,
     vrchatAgeVerified: !!admin.vrchatAgeVerified,
     ageVerifiedAt: admin.ageVerifiedAt || null,
+    age: admin.dob ? Math.floor((Date.now() - new Date(admin.dob).getTime()) / (365.25 * 24 * 60 * 60 * 1000)) : null,
     vrchat: admin.vrchatUserId
       ? { vrchatUserId: admin.vrchatUserId, vrchatUsername: admin.vrchatUsername || '' }
       : null,
@@ -71,6 +78,13 @@ function publicProfile(admin: any) {
     })),
     createdAt: admin.createdAt,
   };
+}
+
+function computeAge(dob: any): number | null {
+  if (!dob) return null;
+  const t = new Date(dob).getTime();
+  if (!isFinite(t)) return null;
+  return Math.floor((Date.now() - t) / (365.25 * 24 * 60 * 60 * 1000));
 }
 
 function ticketMessages(ticket: any) {
@@ -226,6 +240,7 @@ export function registerAppV1Routes(app: express.Express, context: any) {
           isDangerous: !!foundUser.isDangerous,
           isTrusted: !!foundUser.isTrusted,
           isAgeVerified: !!foundUser.isAgeVerified,
+          age: computeAge(foundUser.dob),
           reputation: foundUser.reputation ?? 0,
           trustIndex: foundUser.trustIndex ?? null,
         } : null,
@@ -719,10 +734,58 @@ export function registerAppV1Routes(app: express.Express, context: any) {
     }
   });
 
+  async function unlinkDiscordAccount(adminId: string, discordId: string | null) {
+    const admin = await Admin.findById(adminId).select('discordId discordAlts').catch(() => null);
+    if (!admin) return { ok: false as const, status: 404, error: 'User not found' };
+
+    const primary = String((admin as any).discordId || '');
+    const target = discordId ? String(discordId) : primary;
+    if (!target) return { ok: false as const, status: 400, error: 'No Discord account linked' };
+
+    if (target === primary) {
+      // Promote the oldest alt so the account keeps a primary discord identity
+      const alts = Array.isArray((admin as any).discordAlts) ? (admin as any).discordAlts : [];
+      const next = alts[0];
+      if (next?.discordId) {
+        await Admin.findByIdAndUpdate(adminId, {
+          $set: { discordId: String(next.discordId), discordUsername: next.discordUsername || '', updatedAt: new Date() },
+          $pull: { discordAlts: { discordId: String(next.discordId) } } as any,
+        }).catch(() => null);
+      } else {
+        await Admin.findByIdAndUpdate(adminId, {
+          $unset: { discordId: 1, discordUsername: 1 },
+          $set: { updatedAt: new Date() },
+        }).catch(() => null);
+      }
+      return { ok: true as const, removed: target, promoted: next?.discordId ? String(next.discordId) : null };
+    }
+
+    const before = (Array.isArray((admin as any).discordAlts) ? (admin as any).discordAlts : []).length;
+    await Admin.findByIdAndUpdate(adminId, {
+      $pull: { discordAlts: { discordId: target } } as any,
+      $set: { updatedAt: new Date() },
+    }).catch(() => null);
+    const after = await Admin.findById(adminId).select('discordAlts').lean().catch(() => null);
+    const remaining = Array.isArray((after as any)?.discordAlts) ? (after as any).discordAlts.length : before;
+    if (remaining === before) return { ok: false as const, status: 404, error: 'That Discord account is not linked' };
+    return { ok: true as const, removed: target, promoted: null };
+  }
+
   app.delete('/api/v1/app/accounts/discord', authenticateToken, async (req: any, res) => {
     try {
-      await Admin.findByIdAndUpdate(req.user.id, { $unset: { discordId: 1 } });
-      res.json({ success: true });
+      const result = await unlinkDiscordAccount(String(req.user.id), null);
+      if (!result.ok) return res.status(result.status).json({ error: result.error });
+      res.json({ success: true, user: publicProfile(await Admin.findById(req.user.id)) });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to unlink Discord' });
+    }
+  });
+
+  app.delete('/api/v1/app/accounts/discord/:discordId', authenticateToken, async (req: any, res) => {
+    try {
+      const result = await unlinkDiscordAccount(String(req.user.id), String(req.params.discordId || ''));
+      if (!result.ok) return res.status(result.status).json({ error: result.error });
+      res.json({ success: true, user: publicProfile(await Admin.findById(req.user.id)) });
     } catch (e) {
       res.status(500).json({ error: 'Failed to unlink Discord' });
     }
@@ -1202,6 +1265,7 @@ export function registerAppV1Routes(app: express.Express, context: any) {
           isDangerous: !!foundUser.isDangerous,
           isTrusted: !!foundUser.isTrusted,
           isAgeVerified: !!foundUser.isAgeVerified,
+          age: computeAge(foundUser.dob),
           reputation: foundUser.reputation ?? 0,
           reportCount: reports,
         } : null,
