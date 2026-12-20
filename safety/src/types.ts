@@ -8,8 +8,11 @@ export interface UserProfile {
   avatarUrl?: string;
   bio?: string;
   discordId?: string | null;
+  discordUsername?: string;
+  discordAlts?: { discordId: string; discordUsername?: string; linkedAt?: string }[];
   vrchatUserId?: string;
   vrchatUsername?: string;
+  vrchatAlts?: { vrchatUserId: string; vrchatUsername?: string; linkedAt?: string }[];
   dawnchatId?: string;
   dawnchatUsername?: string;
   dawnchatSettings?: {

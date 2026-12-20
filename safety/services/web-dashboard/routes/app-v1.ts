@@ -973,14 +973,19 @@ export function registerAppV1Routes(app: express.Express, context: any) {
 
   app.get('/api/v1/app/guilds', authenticateToken, async (req: any, res) => {
     try {
-      const adminUser = await Admin.findById(req.user.id).select('discordId role').lean();
+      const adminUser = await Admin.findById(req.user.id).select('discordId discordAlts role').lean();
       if (!adminUser) return res.status(404).json({ error: 'User not found' });
+
+      const ownerIds = [
+        (adminUser as any).discordId,
+        ...(((adminUser as any).discordAlts || []) as any[]).map(a => a?.discordId)
+      ].filter(Boolean).map(String);
 
       let guilds: any[] = [];
       if (adminUser.role === 'admin') {
         guilds = await Guild.find().lean();
-      } else if (adminUser.discordId) {
-        guilds = await Guild.find({ ownerId: adminUser.discordId }).lean();
+      } else if (ownerIds.length > 0) {
+        guilds = await Guild.find({ ownerId: { $in: ownerIds } }).lean();
       }
       res.json({ guilds: guilds.map(guildSummary) });
     } catch (e) {
@@ -991,12 +996,16 @@ export function registerAppV1Routes(app: express.Express, context: any) {
   app.post('/api/v1/app/guilds/:guildId/settings', authenticateToken, async (req: any, res) => {
     try {
       const { settings } = req.body || {};
-      const adminUser = await Admin.findById(req.user.id).select('discordId role').lean();
+      const adminUser = await Admin.findById(req.user.id).select('discordId discordAlts role').lean();
       if (!adminUser) return res.status(404).json({ error: 'User not found' });
 
       const guild = await Guild.findOne({ id: String(req.params.guildId) });
       if (!guild) return res.status(404).json({ error: 'Server not found' });
-      if (adminUser.role !== 'admin' && guild.ownerId !== adminUser.discordId) {
+      const ownerIds = [
+        (adminUser as any).discordId,
+        ...(((adminUser as any).discordAlts || []) as any[]).map(a => a?.discordId)
+      ].filter(Boolean).map(String);
+      if (adminUser.role !== 'admin' && !ownerIds.includes(String(guild.ownerId))) {
         return res.status(403).json({ error: 'Only the server owner can change these settings' });
       }
 
