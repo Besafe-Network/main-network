@@ -5401,12 +5401,15 @@ export default function Dashboard() {
                             <label className="flex items-center gap-2 pt-1 cursor-pointer">
                               <input
                                 type="checkbox"
-                                checked={editingGuildSettings.vrchatAutoAcceptRequireVerified !== false}
+                                checked={!!editingGuildSettings.vrchatAutoAcceptRequireVerified}
                                 onChange={(e) => setEditingGuildSettings({ ...editingGuildSettings, vrchatAutoAcceptRequireVerified: e.target.checked })}
                                 className="w-3.5 h-3.5 accent-indigo-600"
                               />
-                              <span className="font-mono text-[10px] text-zinc-500 uppercase font-semibold">Require age verification to accept</span>
+                              <span className="font-mono text-[10px] text-zinc-500 uppercase font-semibold">Require 18+ age verification to accept</span>
                             </label>
+                          )}
+                          {editingGuildSettings.vrchatAutoAcceptJoinRequests && editingGuildSettings.vrchatAutoAcceptRequireVerified && (
+                            <p className="text-[10px] text-zinc-400 font-serif leading-tight pl-1">Unverified users stay pending — re-checked every 10 minutes and accepted automatically once verified on BeSafe.</p>
                           )}
                         </div>
 
@@ -6266,7 +6269,7 @@ export default function Dashboard() {
                                 antiNukeThreshold: g.settings?.antiNukeThreshold ?? 5,
                                 antiNukeWindowSeconds: g.settings?.antiNukeWindowSeconds ?? 60,
                                 vrchatAutoAcceptJoinRequests: g.settings?.vrchatAutoAcceptJoinRequests ?? false,
-                                vrchatAutoAcceptRequireVerified: g.settings?.vrchatAutoAcceptRequireVerified ?? true,
+                                vrchatAutoAcceptRequireVerified: g.settings?.vrchatAutoAcceptRequireVerified ?? false,
                                 securityDigestEnabled: g.settings?.securityDigestEnabled ?? false,
                                 publicListing: g.publicListing || { isListed: false, category: 'Gaming & Cyber Defense', inviteUrl: '', description: '' },
                               });

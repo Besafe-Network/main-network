@@ -191,6 +191,11 @@ export const adminSchema = new mongoose.Schema({
   discordId: String,
   vrchatUserId: { type: String, default: "" },
   vrchatUsername: { type: String, default: "" },
+  vrchatAlts: [{
+    vrchatUserId: { type: String, required: true },
+    vrchatUsername: String,
+    linkedAt: { type: Date, default: Date.now }
+  }],
   dawnchatId: { type: String, default: "" },
   dawnchatUsername: { type: String, default: "" },
   isAgeVerified: { type: Boolean, default: false },
@@ -338,7 +343,7 @@ export const guildSchema = new mongoose.Schema({
     antiNukeWindowSeconds: { type: Number, default: 60 },
     // VRChat group join-request automation (#5)
     vrchatAutoAcceptJoinRequests: { type: Boolean, default: false },
-    vrchatAutoAcceptRequireVerified: { type: Boolean, default: true },
+    vrchatAutoAcceptRequireVerified: { type: Boolean, default: false },
     // Weekly security digest (#13)
     securityDigestEnabled: { type: Boolean, default: false },
     lastSecurityDigestAt: { type: Date },

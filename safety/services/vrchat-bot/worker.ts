@@ -351,8 +351,11 @@ async function fetchVRChatGroupMemberIds(
 //
 // For groups whose linked Discord guild enables vrchatAutoAcceptJoinRequests:
 //   - users on an active ban case or globally banned -> request DENIED
-//   - everyone else -> request ACCEPTED, optionally gated on age verification
-//     (isAgeVerified or vrchatAgeVerified) via vrchatAutoAcceptRequireVerified
+//   - everyone else -> request ACCEPTED
+//   - when the guild explicitly enables the 18+ age-verification toggle
+//     (vrchatAutoAcceptRequireVerified === true), unverified users instead
+//     stay pending and are re-evaluated every scan (10 minutes) until they
+//     verify on BeSafe
 // ---------------------------------------------------------------------------
 
 let isProcessingJoinRequests = false;
@@ -413,7 +416,8 @@ export async function processVRChatGroupJoinRequests(
     for (const groupId of assignedGroups) {
       const groupGuilds = guildsByGroup.get(groupId) || [];
       // Strictest verification requirement across the guilds using this group.
-      const requireVerified = groupGuilds.some((g) => g.settings?.vrchatAutoAcceptRequireVerified !== false);
+      // Strictly opt-in: the gate applies only when the 18+ toggle is explicitly on.
+      const requireVerified = groupGuilds.some((g) => g.settings?.vrchatAutoAcceptRequireVerified === true);
 
       let bot;
       try {
@@ -775,7 +779,7 @@ export function startVRChatWorkers(
   scanInterval = setInterval(() => scanAndBanBlacklistedUsers(), 2 * 60 * 1000);
   displayNamesInterval = setInterval(checkAndSyncVRChatDisplayNames, 12 * 60 * 60 * 1000);
   mutualsInterval = setInterval(checkNewVRChatGroupMembers, 5 * 60 * 1000);
-  joinRequestsInterval = setInterval(() => void processVRChatGroupJoinRequests(), 2 * 60 * 1000);
+  joinRequestsInterval = setInterval(() => void processVRChatGroupJoinRequests(), 10 * 60 * 1000);
   setTimeout(() => void processVRChatGroupJoinRequests(), 90000);
   ageSyncInterval = setInterval(syncVRChatAgeVerificationFlags, 6 * 60 * 60 * 1000);
 }
