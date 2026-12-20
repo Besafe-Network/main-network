@@ -22,6 +22,8 @@ import cryptoNode from 'crypto';
 import {
   Admin,
   User,
+  Guild,
+  SystemConfig,
   Report,
   Appeal,
   VerificationRequest,
@@ -33,7 +35,9 @@ import {
   ApiKey,
   LinkCode,
   extractVRChatUserId,
+  extractVRChatGroupId,
   parseVRChatAccountString,
+  toHttpUrlOrEmpty,
 } from '../../shared/models';
 import { hashSecret } from '../../shared/crypto-utils';
 import * as EmailTemplates from '../../../emailService';
@@ -367,6 +371,7 @@ export function registerAppV1Routes(app: express.Express, context: any) {
         targetDisplayName: report.targetDisplayName || '',
         reason: report.reason,
         status: report.status,
+        claimedBy: report.claimedBy || null,
         vrchatAccount: report.vrchatAccount || '',
         evidenceLinks: report.evidenceLinks || [],
         messages: ticketMessages(report),
@@ -481,6 +486,7 @@ export function registerAppV1Routes(app: express.Express, context: any) {
         userId: appeal.userId,
         reason: appeal.reason,
         status: appeal.status,
+        claimedBy: appeal.claimedBy || null,
         adminNotes: appeal.adminNotes || '',
         vrchatAccount: appeal.vrchatAccount || '',
         messages: ticketMessages(appeal),
@@ -934,6 +940,113 @@ export function registerAppV1Routes(app: express.Express, context: any) {
   // ADMIN — everything below requires mod/admin role, enforced server-side
   // =========================================================================
 
+  // -------------------------------------------------------------------------
+  // GUILDS — server owners manage their own guild settings.
+  // Mirrors the dashboard routes in integrations.ts — same ownership rule
+  // (ownerId match, admin role sees all), same allowlist, same side effects.
+  // Keep the two implementations in sync when the allowlist changes.
+  // -------------------------------------------------------------------------
+  const GUILD_SETTINGS_ALLOWLIST = new Set([
+    'autoBanThreshold', 'warningThreshold', 'tempBanDuration', 'logChannelId',
+    'autoBanEnabled', 'staffRoleId', 'staffChannelId', 'verificationEnabled',
+    'verificationRoleId', 'ageRoleEnabled', 'ageRoleId', 'autoAssignAgeRole',
+    'disableAgeVerifyCommand', 'vrchatBotEnabled', 'vrchatGroupId', 'vrchatAutoBanEnabled',
+    'vrchatMutualsCheckEnabled', 'vrchatMutualsCheckChannelId', 'autoUnbanDiscordEnabled',
+    'autoUnbanVRChatEnabled', 'customBanlistId', 'banlistSelectionMode',
+    'minAccountAgeDays', 'altAccountAction', 'quarantineRoleId',
+    'raidDetectionEnabled', 'raidJoinThreshold', 'raidJoinWindowSeconds', 'raidAction',
+    'raidKickNewMembers', 'raidLockdownMinutes', 'scamLinkProtectionEnabled', 'scamLinkAction',
+    'modmailEnabled', 'modmailChannelId', 'antiNukeEnabled', 'antiNukeAction',
+    'antiNukeThreshold', 'antiNukeWindowSeconds', 'vrchatAutoAcceptJoinRequests',
+    'vrchatAutoAcceptRequireVerified', 'securityDigestEnabled',
+  ]);
+
+  function guildSummary(g: any) {
+    return {
+      id: g.id,
+      name: g.name || '',
+      ownerId: g.ownerId || '',
+      settings: g.settings || {},
+      updatedAt: g.updatedAt || null,
+    };
+  }
+
+  app.get('/api/v1/app/guilds', authenticateToken, async (req: any, res) => {
+    try {
+      const adminUser = await Admin.findById(req.user.id).select('discordId role').lean();
+      if (!adminUser) return res.status(404).json({ error: 'User not found' });
+
+      let guilds: any[] = [];
+      if (adminUser.role === 'admin') {
+        guilds = await Guild.find().lean();
+      } else if (adminUser.discordId) {
+        guilds = await Guild.find({ ownerId: adminUser.discordId }).lean();
+      }
+      res.json({ guilds: guilds.map(guildSummary) });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to load servers' });
+    }
+  });
+
+  app.post('/api/v1/app/guilds/:guildId/settings', authenticateToken, async (req: any, res) => {
+    try {
+      const { settings } = req.body || {};
+      const adminUser = await Admin.findById(req.user.id).select('discordId role').lean();
+      if (!adminUser) return res.status(404).json({ error: 'User not found' });
+
+      const guild = await Guild.findOne({ id: String(req.params.guildId) });
+      if (!guild) return res.status(404).json({ error: 'Server not found' });
+      if (adminUser.role !== 'admin' && guild.ownerId !== adminUser.discordId) {
+        return res.status(403).json({ error: 'Only the server owner can change these settings' });
+      }
+
+      const oldGroupId = (guild.settings as any)?.vrchatGroupId;
+      const oldBotEnabled = (guild.settings as any)?.vrchatBotEnabled;
+
+      const cleanedSettings: any = {};
+      if (settings && typeof settings === 'object') {
+        for (const key of Object.keys(settings)) {
+          if (GUILD_SETTINGS_ALLOWLIST.has(key)) cleanedSettings[key] = settings[key];
+        }
+      }
+      if (Object.keys(cleanedSettings).length === 0) {
+        return res.status(400).json({ error: 'No valid settings keys supplied' });
+      }
+      if (cleanedSettings.vrchatGroupId) {
+        cleanedSettings.vrchatGroupId = extractVRChatGroupId(cleanedSettings.vrchatGroupId);
+      }
+
+      guild.settings = { ...(guild.settings as any), ...cleanedSettings };
+      guild.updatedAt = new Date();
+      await guild.save();
+
+      // Side effects identical to the dashboard route — bot assignment when a
+      // group is newly linked/enabled, orphan cleanup, custom-bot sync.
+      const config = await SystemConfig.findOne({ id: 'main' }).lean();
+      if (config && (config as any).vrchatBotEnabled) {
+        const gs: any = guild.settings;
+        if (gs?.vrchatBotEnabled && gs?.vrchatGroupId && gs.vrchatGroupId.trim()) {
+          const newGroupId = gs.vrchatGroupId.trim();
+          if (newGroupId !== oldGroupId || !oldBotEnabled) {
+            try {
+              await serviceClient.assignVRChatGroup(newGroupId);
+            } catch (allocErr: any) {
+              console.error('[VRChat Bot Settings] Failed to allocate bot for group:', allocErr?.message);
+            }
+          }
+        }
+        if (oldGroupId && oldGroupId.trim() && oldGroupId.trim() !== gs?.vrchatGroupId?.trim()) {
+          await serviceClient.leaveVRChatGroupIfOrphaned(oldGroupId).catch(() => null);
+        }
+      }
+      await serviceClient.syncDiscordCustomBot(guild).catch(() => null);
+
+      res.json({ success: true, guild: guildSummary(guild.toObject ? guild.toObject() : guild) });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to update settings' });
+    }
+  });
+
   app.get('/api/v1/app/admin/stats', authenticateToken, isModOrAdmin, async (_req, res) => {
     try {
       const [users, banned, banCases, pendingReports, pendingAppeals, pendingVerifications, scamDomains, keys] = await Promise.all([
@@ -992,6 +1105,26 @@ export function registerAppV1Routes(app: express.Express, context: any) {
       res.json({ success: true });
     } catch (e) {
       res.status(500).json({ error: 'Failed to claim report' });
+    }
+  });
+
+  // Unclaim — the claimer releases their own claim; admin role can release anyone's.
+  app.post('/api/v1/app/admin/reports/:id/unclaim', authenticateToken, isModOrAdmin, async (req: any, res) => {
+    try {
+      const report = await Report.findById(req.params.id);
+      if (!report) return res.status(404).json({ error: 'Report not found' });
+      if (!report.claimedBy) return res.status(400).json({ error: 'Report is not claimed' });
+      const isClaimer = report.claimedBy === req.user.username;
+      if (!isClaimer && req.user.role !== 'admin') {
+        return res.status(403).json({ error: `Only the claimer (${report.claimedBy}) or an admin can unclaim this report` });
+      }
+      report.claimedBy = null;
+      report.claimedAt = undefined;
+      if (report.status === 'claimed') report.status = 'pending';
+      await report.save();
+      res.json({ success: true });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to unclaim report' });
     }
   });
 
@@ -1121,6 +1254,25 @@ export function registerAppV1Routes(app: express.Express, context: any) {
       res.json({ success: true });
     } catch (e) {
       res.status(500).json({ error: 'Failed to claim appeal' });
+    }
+  });
+
+  app.post('/api/v1/app/admin/appeals/:id/unclaim', authenticateToken, isModOrAdmin, async (req: any, res) => {
+    try {
+      const appeal = await Appeal.findById(req.params.id);
+      if (!appeal) return res.status(404).json({ error: 'Appeal not found' });
+      if (!appeal.claimedBy) return res.status(400).json({ error: 'Appeal is not claimed' });
+      const isClaimer = appeal.claimedBy === req.user.username;
+      if (!isClaimer && req.user.role !== 'admin') {
+        return res.status(403).json({ error: `Only the claimer (${appeal.claimedBy}) or an admin can unclaim this appeal` });
+      }
+      appeal.claimedBy = null;
+      appeal.claimedAt = undefined;
+      if (appeal.status === 'claimed') appeal.status = 'pending';
+      await appeal.save();
+      res.json({ success: true });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to unclaim appeal' });
     }
   });
 
