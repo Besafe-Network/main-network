@@ -575,6 +575,23 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
+  // Bulk-reject every pending application — the cleanup answer to scanner
+  // floods. Returns the count so the UI can report what it did.
+  app.post('/api/admin/api-key-requests/reject-all', authenticateToken, isAdmin, async (req: any, res) => {
+    try {
+      const result = await ApiKeyRequest.updateMany({ status: 'pending' }, { $set: { status: 'rejected' } });
+      await new Log({
+        action: 'API_KEY_REQUESTS_REJECT_ALL',
+        adminId: req.user.username,
+        targetId: 'bulk',
+        details: `Bulk-rejected ${result.modifiedCount} pending API key request(s)`
+      }).save().catch(() => null);
+      res.json({ success: true, rejected: result.modifiedCount });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to bulk-reject requests' });
+    }
+  });
+
   app.post('/api/admin/api-key-requests/:id/action', authenticateToken, isAdmin, async (req: any, res) => {
     try {
       const { status } = req.body;

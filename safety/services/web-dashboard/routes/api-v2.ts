@@ -23,9 +23,10 @@ import { findUserByQuery } from '../user-lookup';
 import { serviceClient } from '../service-client';
 import { hashSecret } from '../../shared/crypto-utils';
 import { enqueueEnforcement } from '../enforcement-queue';
-import { submissionLimiter } from '../../shared/rate-limit';
+import { submissionLimiter, keyApplicationLimiter } from '../../shared/rate-limit';
 import { notifyAdmins } from '../../shared/email';
 import { getOpenApiJson, getOpenApiYaml } from '../openapi-spec';
+import { validateApplicationFields, scoreApplicationSpam, SPAM_SCORE_THRESHOLD } from '../../shared/spam-filter';
 
 // ---------------------------------------------------------------------------
 // BeSafe Network Developer API v2
@@ -1527,7 +1528,7 @@ export function registerApiV2Routes(app: express.Express, context: any) {
   // KEY APPLICATION (unauthenticated)
   // =========================================================================
 
-  app.post('/api/v2/keys/apply', submissionLimiter, async (req, res) => {
+  app.post('/api/v2/keys/apply', keyApplicationLimiter, async (req, res) => {
     try {
       const {
         projectName,
@@ -1538,14 +1539,39 @@ export function registerApiV2Routes(app: express.Express, context: any) {
         tier
       } = req.body;
 
-      const finalBotName = (projectName || '').trim();
-      const finalBotId = (ownerDiscordId || 'Pending Verification').trim();
-      const finalEmail = (contactEmail || '').trim().toLowerCase();
-      const finalPurpose = (intendedUse || '').trim();
+      const finalBotName = String(projectName || '').trim();
+      const finalBotId = String(ownerDiscordId || 'Pending Verification').trim();
+      const finalEmail = String(contactEmail || '').trim().toLowerCase();
+      const finalPurpose = String(intendedUse || '').trim();
       const requestedScope = tier === 'read' ? 'read' : 'write';
 
-      if (!finalBotName || !finalEmail || !finalPurpose) {
-        return res.status(400).json({ error: 'Missing required application fields (projectName, contactEmail, intendedUse)' });
+      // Hard validation — honest rejections. Most scanner junk already dies
+      // here: fuzzer payloads in the email field essentially never parse.
+      const validationError = validateApplicationFields({
+        projectName: finalBotName,
+        contactEmail: finalEmail,
+        intendedUse: finalPurpose,
+        ownerDiscordId: String(ownerDiscordId || ''),
+      });
+      if (validationError) {
+        return res.status(400).json({ error: validationError });
+      }
+
+      // Heuristic scanner detection — rejected at the door. Nothing is stored,
+      // nothing enters the review queue, no admin notification fires. The
+      // message is honest enough for a false-positived human to act on without
+      // revealing the scoring internals to the scanners reading it.
+      const { score, signals } = scoreApplicationSpam({
+        projectName: finalBotName,
+        contactEmail: finalEmail,
+        intendedUse: finalPurpose,
+        ownerDiscordId: String(ownerDiscordId || ''),
+      });
+      if (score >= SPAM_SCORE_THRESHOLD) {
+        console.log(`[ApiKeys] Scanner-grade application rejected (score ${score}): ${signals.join(', ')} — email ${finalEmail.slice(0, 40)}`);
+        return res.status(403).json({
+          error: 'Application rejected — the submission appears automated or malformed. If you are a real applicant, please apply again with genuine project details or contact BeSafe staff.'
+        });
       }
 
       const request = new ApiKeyRequest({

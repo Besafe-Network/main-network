@@ -2141,6 +2141,45 @@ export default function Dashboard() {
     }
   };
 
+  const [rejectAllArmed, setRejectAllArmed] = useState(false);
+  const [isRejectingAll, setIsRejectingAll] = useState(false);
+
+  const handleRejectAllKeyRequests = async () => {
+    // Two-click arming instead of window.confirm (iFrame alert restriction):
+    // first click arms, second click within 5s executes.
+    if (!rejectAllArmed) {
+      setRejectAllArmed(true);
+      setTimeout(() => setRejectAllArmed(false), 5000);
+      return;
+    }
+    setRejectAllArmed(false);
+    setIsRejectingAll(true);
+    setError('');
+    const token = localStorage.getItem('gg_token');
+    try {
+      const res = await fetch('/api/admin/api-key-requests/reject-all', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        }
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setSuccessMessage(`Rejected ${data.rejected ?? 0} pending request(s).`);
+        setTimeout(() => setSuccessMessage(''), 3000);
+        fetchDashboardData(token!, role);
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || 'Failed to bulk-reject key requests.');
+      }
+    } catch (err) {
+      setError('Connection error while bulk-rejecting key requests.');
+    } finally {
+      setIsRejectingAll(false);
+    }
+  };
+
   const handleActionApiKeyRequest = async (id: string, status: 'approved' | 'rejected') => {
     const token = localStorage.getItem('gg_token');
     setError('');
@@ -6321,7 +6360,22 @@ export default function Dashboard() {
                   <h3 className="font-black text-sm uppercase tracking-wider text-zinc-800 flex items-center gap-2">
                     <Code2 className="w-4 h-4 text-emerald-500" /> Pending API Token Requests
                   </h3>
-                  <span className="bg-amber-100 text-amber-800 font-mono text-[10px] px-2 py-0.5 rounded-full font-bold">{apiKeyRequests.length}</span>
+                  <div className="flex items-center gap-2">
+                    {apiKeyRequests.length > 0 && (
+                      <button
+                        onClick={handleRejectAllKeyRequests}
+                        disabled={isRejectingAll}
+                        className={`font-mono text-[9px] font-bold uppercase tracking-wider px-3 py-1 rounded-md transition-colors disabled:opacity-50 ${
+                          rejectAllArmed
+                            ? 'bg-rose-600 text-white hover:bg-rose-700'
+                            : 'bg-rose-50 text-rose-600 hover:bg-rose-100'
+                        }`}
+                      >
+                        {isRejectingAll ? 'Rejecting…' : rejectAllArmed ? `Confirm — reject all ${apiKeyRequests.length}?` : 'Reject all pending'}
+                      </button>
+                    )}
+                    <span className="bg-amber-100 text-amber-800 font-mono text-[10px] px-2 py-0.5 rounded-full font-bold">{apiKeyRequests.length}</span>
+                  </div>
                 </div>
 
                 <div className="divide-y divide-zinc-50">
