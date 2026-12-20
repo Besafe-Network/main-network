@@ -1166,10 +1166,21 @@ export function registerAppV1Routes(app: express.Express, context: any) {
       const report = await Report.findById(req.params.id);
       if (!report) return res.status(404).json({ error: 'Report not found' });
 
+      // This endpoint MUST mirror the web dashboard workflow in public.ts —
+      // same evidence aggregation, same VRChat resolution, same reporter
+      // notifications. The two surfaces act on the same queues, so divergence
+      // means enforcement silently half-fires depending on which screen the
+      // moderator happened to use.
       if (status === 'reviewed') {
+        // 1. Aggregate evidence across every report filed against this subject
         const allReports = await Report.find({ targetUserId: report.targetUserId });
-        const aggregatedEvidence = allReports.flatMap((r) => r.evidenceLinks || []).filter((e) => e?.startsWith('http'));
+        const aggregatedEvidence = allReports
+          .flatMap((r) => r.evidenceLinks || [])
+          .filter((e) => e?.startsWith('http'));
 
+        // 2. Parse linked VRChat accounts across all reports, then RESOLVE
+        // username-only entries to usr_ ids — without this the ban case helper
+        // drops them and VRChat enforcement silently never happens.
         const vrchatAccountsToBan: Array<{ vrchatUserId: string; vrchatUsername: string }> = [];
         for (const r of allReports) {
           const raw = (r as any).vrchatAccount;
@@ -1189,34 +1200,98 @@ export function registerAppV1Routes(app: express.Express, context: any) {
           });
         }
 
-        const banReason = adminNotes || report.reason || 'Report approved by staff';
-        await createOrUpdateBanCase({
+        const processedVRC: any[] = [];
+        for (const item of vrchatAccountsToBan) {
+          let vId = item.vrchatUserId;
+          let vName = item.vrchatUsername;
+
+          if (!vId && vName) {
+            const resolved = await serviceClient.resolveVRChatUserBySearch(vName).catch(() => null);
+            if (resolved && resolved.vrchatUserId) {
+              vId = resolved.vrchatUserId;
+              if (resolved.vrchatUsername) vName = resolved.vrchatUsername;
+            }
+          } else if (vId && !vName) {
+            const fetchedName = await serviceClient.fetchVRChatDisplayName(vId).catch(() => null);
+            if (fetchedName) vName = fetchedName;
+          }
+
+          if (vId && vId.startsWith('usr_') && !processedVRC.some((x) => x.vrchatUserId === vId)) {
+            processedVRC.push({
+              vrchatUserId: vId,
+              vrchatUsername: vName || vId,
+              isPrimary: processedVRC.length === 0,
+            });
+          }
+        }
+
+        // The report target itself can be a VRChat user id
+        if (report.targetUserId.startsWith('usr_') && !processedVRC.some((x) => x.vrchatUserId === report.targetUserId)) {
+          processedVRC.push({
+            vrchatUserId: report.targetUserId,
+            vrchatUsername: report.targetDisplayName || report.targetUserId,
+            isPrimary: processedVRC.length === 0,
+          });
+        }
+
+        // 3. Case creation queues cross-platform enforcement (discord-ban with
+        // target DM, vrchat-ban, group scan trigger) — that machinery lives in
+        // the shared helper, so correct params are the whole game here.
+        const banCase = await createOrUpdateBanCase({
+          title: `Reported: ${report.targetDisplayName || report.targetUserId}`,
+          reason: report.reason,
+          severity: 'permanent',
           discordAccounts,
-          vrchatAccounts: vrchatAccountsToBan.map((a, i) => ({ ...a, isPrimary: i === 0 })),
-          reason: banReason,
-          evidence: aggregatedEvidence.slice(0, 30).map((url) => ({ url, addedBy: req.user.username, addedAt: new Date() })),
-          bannedBy: req.user.username,
-          title: report.targetDisplayName || report.targetUserId,
-        });
+          vrchatAccounts: processedVRC,
+          evidenceLinks: Array.from(new Set(aggregatedEvidence)),
+          notes: adminNotes ? `Admin review notes: ${adminNotes}` : `Created from approved safety report #${report._id}`,
+        }, req.user?.username || report.claimedBy || 'Moderator');
 
-        await Report.updateMany({ targetUserId: report.targetUserId, status: { $in: ['pending', 'claimed'] } }, { $set: { status: 'reviewed' } });
+        console.log(`[AppV1 Report Action] Created/Updated Ban Case #${banCase.caseNumber} for reported subject ${report.targetUserId}`);
 
-        await new Log({
-          action: 'REPORT_APPROVED',
-          adminId: req.user.username,
-          targetId: report.targetUserId,
-          details: `Report approved via app — ban case enforced. Reason: ${banReason.slice(0, 200)}`,
-        }).save().catch(() => null);
+        await Report.updateMany(
+          { targetUserId: report.targetUserId, status: { $in: ['pending', 'claimed'] } },
+          { $set: { status: 'reviewed' } },
+        );
       } else {
         report.status = 'dismissed';
         await report.save();
-        await new Log({
-          action: 'REPORT_DISMISSED',
-          adminId: req.user.username,
-          targetId: report.targetUserId,
-          details: `Report dismissed via app.${adminNotes ? ` Notes: ${String(adminNotes).slice(0, 200)}` : ''}`,
-        }).save().catch(() => null);
       }
+
+      // 4. Reporter outcome notification — Discord DM when the reporter id
+      // resolves to a snowflake, email when a real address is on file.
+      // Fire-and-forget so the review action returns fast. Same copy as web.
+      const discordIdMatch = report.reporterUserId ? report.reporterUserId.match(/(\d{17,20})/) : null;
+      const rawDiscordUserId = discordIdMatch
+        ? discordIdMatch[1]
+        : (report.reporterUserId && /^\d{17,20}$/.test(report.reporterUserId) ? report.reporterUserId : null);
+
+      if (rawDiscordUserId) {
+        const outcomeMessage = status === 'reviewed'
+          ? `🛡️ **BeSafe Network: Safety Report Outcome**\n\nThank you for submitting a report. Your intelligence submission regarding Subject **${report.targetUserId}** has been processed.\n\n**OUTCOME:** ENFORCEMENT ACTION TAKEN\n\nBased on your evidence, our administrative team has issued a global ban case for this subject. Your contribution helps keep the ecosystem safe.`
+          : `🛡️ **BeSafe Network: Safety Report Outcome**\n\nThank you for submitting a report. Your intelligence submission regarding Subject **${report.targetUserId}** has been processed.\n\n**OUTCOME:** NO ACTION TAKEN (DISMISSED)\n\nAfter careful review, our administrative team has determined that the provided evidence was insufficient for global enforcement action. This report has been archived.`;
+        void serviceClient.sendDiscordDM(rawDiscordUserId, outcomeMessage)
+          .catch((e: any) => console.error(`Failed to DM report outcome to Discord reporter ${report.reporterUserId}:`, e));
+      }
+
+      if (report.reporterEmail && report.reporterEmail.includes('@') && !report.reporterEmail.endsWith('@discord.user') && !report.reporterEmail.endsWith('@besafe.network')) {
+        const reporterEmail = report.reporterEmail;
+        void Promise.resolve()
+          .then(async () => {
+            const emailData = EmailTemplates.getReportOutcomeEmail(report.targetUserId, status);
+            await sendMail(reporterEmail, emailData.subject, emailData.text, emailData.html);
+          })
+          .catch((e) => console.error('Failed to send report outcome email:', e));
+      }
+
+      await new Log({
+        action: status === 'reviewed' ? 'REPORT_APPROVED' : 'REPORT_DISMISSED',
+        adminId: req.user.username,
+        targetId: report.targetUserId,
+        details: status === 'reviewed'
+          ? `Report approved via app — ban case created/updated, enforcement queued, reporter notified.`
+          : `Report dismissed via app — reporter notified.${adminNotes ? ` Notes: ${String(adminNotes).slice(0, 200)}` : ''}`,
+      }).save().catch(() => null);
 
       res.json({ success: true, status });
     } catch (e: any) {
@@ -1336,6 +1411,55 @@ export function registerAppV1Routes(app: express.Express, context: any) {
             `Appeal #${appeal._id} Approved: ${adminNotes || 'Pardoned by Staff'}`,
           );
         }
+      } else {
+        // Denied — the upheld ban must exist as a formal ban case so it is
+        // enforced network-wide. Mirrors the web dashboard exactly: without
+        // this, denying an appeal for a legacy ban leaves the subject enforced
+        // nowhere except whatever guild originally banned them.
+        const existingCase = await BanCase.findOne({
+          $or: [
+            { caseNumber: appeal.userId.toUpperCase() },
+            { caseNumber: appeal.userId },
+            { 'discordAccounts.discordId': appeal.userId },
+            { 'vrchatAccounts.vrchatUserId': appeal.userId },
+          ],
+        });
+
+        if (!existingCase) {
+          const discordAccounts: any[] = [];
+          if (appeal.userId && !appeal.userId.startsWith('usr_')) {
+            discordAccounts.push({
+              discordId: appeal.userId,
+              username: appeal.userId,
+              displayName: appeal.userId,
+            });
+          }
+          const vrchatAccounts: any[] = [];
+          const rawVrc = String((appeal as any).vrchatAccount || '').trim();
+          const extractedVrc = rawVrc ? extractVRChatUserId(rawVrc) : '';
+          if (extractedVrc && extractedVrc.startsWith('usr_')) {
+            vrchatAccounts.push({
+              vrchatUserId: extractedVrc,
+              vrchatUsername: extractedVrc,
+              isPrimary: true,
+            });
+          } else if (appeal.userId.startsWith('usr_')) {
+            vrchatAccounts.push({
+              vrchatUserId: appeal.userId,
+              vrchatUsername: appeal.userId,
+              isPrimary: true,
+            });
+          }
+
+          await createOrUpdateBanCase({
+            title: `Upheld Ban: ${appeal.userId}`,
+            reason: appeal.reason ? `Ban Appeal Denied: ${appeal.reason}` : 'Violations of Community Safety Standards (Appeal Denied)',
+            severity: 'permanent',
+            discordAccounts,
+            vrchatAccounts,
+            notes: adminNotes ? `Admin notes on appeal denial: ${adminNotes}` : `Appeal #${appeal._id} denied by ${req.user?.username || 'Moderator'}`,
+          }, req.user?.username || 'Staff').catch((err: any) => console.error('Failed to create BanCase on appeal denial:', err));
+        }
       }
 
       appeal.status = status;
@@ -1353,6 +1477,17 @@ export function registerAppV1Routes(app: express.Express, context: any) {
         };
         await serviceClient.sendDiscordDM(appeal.userId, { embeds: [embed] }).catch(() => null);
       } catch {}
+
+      // Appellants who filed with a real email get the outcome there too —
+      // same as the web dashboard flow.
+      if ((appeal as any).email && String((appeal as any).email).includes('@')) {
+        void Promise.resolve()
+          .then(async () => {
+            const emailData = EmailTemplates.getAppealOutcomeEmail(appeal.userId, status, adminNotes);
+            await sendMail((appeal as any).email, emailData.subject, emailData.text, emailData.html);
+          })
+          .catch((e) => console.error('Failed to send appeal outcome email:', e));
+      }
 
       await new Log({
         action: status === 'approved' ? 'APPEAL_APPROVED' : 'APPEAL_DENIED',
@@ -1500,7 +1635,20 @@ export function registerAppV1Routes(app: express.Express, context: any) {
       if (Array.isArray(vrchatAccounts)) {
         for (const raw of vrchatAccounts.slice(0, 10)) {
           for (const item of parseVRChatAccountString(String(raw))) {
-            if (item.vrchatUserId) vAccounts.push({ ...item, isPrimary: vAccounts.length === 0 });
+            // Resolve username-only entries — without a usr_ id the case
+            // helper drops the account and VRChat enforcement never fires.
+            let vId = item.vrchatUserId;
+            let vName = item.vrchatUsername;
+            if (!vId && vName) {
+              const resolved = await serviceClient.resolveVRChatUserBySearch(vName).catch(() => null);
+              if (resolved?.vrchatUserId) {
+                vId = resolved.vrchatUserId;
+                if (resolved.vrchatUsername) vName = resolved.vrchatUsername;
+              }
+            }
+            if (vId && vId.startsWith('usr_') && !vAccounts.some((x) => x.vrchatUserId === vId)) {
+              vAccounts.push({ vrchatUserId: vId, vrchatUsername: vName || vId, isPrimary: vAccounts.length === 0 });
+            }
           }
         }
       }
@@ -1509,13 +1657,14 @@ export function registerAppV1Routes(app: express.Express, context: any) {
       }
 
       await createOrUpdateBanCase({
+        title: `Direct ban: ${targetId}`,
         discordAccounts,
         vrchatAccounts: vAccounts,
         reason: String(reason).trim(),
-        evidence: [],
-        bannedBy: req.user.username,
-        title: targetId,
-      });
+        severity: 'permanent',
+        evidenceLinks: [],
+        notes: `Direct ban issued by ${req.user.username} via app`,
+      }, req.user.username);
 
       await new Log({
         action: 'USER_BANNED_APP',
