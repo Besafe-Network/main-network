@@ -268,7 +268,13 @@ export function registerAppV1Routes(app: express.Express, context: any) {
           isDangerous: !!foundUser.isDangerous,
           isTrusted: !!foundUser.isTrusted,
           isAgeVerified: !!foundUser.isAgeVerified,
-          age: computeAge(foundUser.dob),
+          // Exact ages are PII — public lookup exposes only the actionable
+          // classification. Staff see the exact age in the admin user panel.
+          ageGroup: (() => {
+            const age = computeAge(foundUser.dob);
+            if (age != null) return age >= 18 ? 'adult' : 'minor';
+            return foundUser.isAgeVerified ? 'adult' : null;
+          })(),
           reputation: foundUser.reputation ?? 0,
           trustIndex: foundUser.trustIndex ?? null,
         } : null,
