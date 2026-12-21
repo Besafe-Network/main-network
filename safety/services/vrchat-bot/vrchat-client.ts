@@ -1228,31 +1228,70 @@ export async function completeVRChatLinkRequest(options: {
       { upsert: true }
     ).catch(() => null);
 
-    // Ensure no other Discord account claims this VRChat ID
-    await User.updateMany(
-      { vrchatUserId: targetId, id: { $ne: reqDiscordId } },
-      { $set: { vrchatUserId: '', vrchatUsername: '' } }
-    ).catch(() => null);
   }
 
+  // Ownership exclusivity — one VRChat identity belongs to one owner, as
+  // primary or alt, across both account stores. Runs for every completed link
+  // regardless of whether the owner is a discord user, a dashboard account,
+  // or both.
+  const ownerAdminFilter: any = reqAdminId ? { _id: { $ne: reqAdminId } } : {};
+  const ownerDiscordFilter: any = reqDiscordId ? { id: { $ne: reqDiscordId } } : {};
+  await User.updateMany(
+    { vrchatUserId: targetId, ...ownerDiscordFilter },
+    { $set: { vrchatUserId: '', vrchatUsername: '' } }
+  ).catch(() => null);
+  await User.updateMany(
+    { 'vrchatAlts.vrchatUserId': targetId, ...ownerDiscordFilter },
+    { $pull: { vrchatAlts: { vrchatUserId: targetId } } }
+  ).catch(() => null);
+  await Admin.updateMany(
+    { vrchatUserId: targetId, ...ownerAdminFilter },
+    { $set: { vrchatUserId: '', vrchatUsername: '' } }
+  ).catch(() => null);
+  await Admin.updateMany(
+    { 'vrchatAlts.vrchatUserId': targetId, ...ownerAdminFilter },
+    { $pull: { vrchatAlts: { vrchatUserId: targetId } } }
+  ).catch(() => null);
+
   if (reqAdminId) {
-    const adminUpdate: any = {
-      $set: {
-        vrchatUserId: targetId,
-        vrchatUsername: displayName,
-        vrchatAgeVerified: profile.ageVerified === true,
-        updatedAt: new Date(),
-      },
-    };
-    if (profile.ageVerified) {
-      adminUpdate.$set.isAgeVerified = true;
-      adminUpdate.$set.ageVerifiedAt = new Date();
-    }
-    await Admin.findByIdAndUpdate(reqAdminId, adminUpdate).catch(() => null);
-    // If the admin also has a linked Discord ID, mirror the VRChat link onto the User doc
-    const adminDoc = await Admin.findById(reqAdminId).select('discordId').catch(() => null);
-    if (adminDoc?.discordId) {
-      const mirrorUpdate: any = {
+    // Multi-account linking: if the account already has a *different* primary
+    // VRChat id, the new account lands in vrchatAlts instead of overwriting.
+    // Legacy single-link flows never reach this branch — they block additional
+    // links at request-creation time — so this is backward-compatible.
+    const adminDoc = await Admin.findById(reqAdminId).select('discordId vrchatUserId vrchatAlts').catch(() => null);
+    const existingPrimary = String(adminDoc?.vrchatUserId || '').trim();
+    const isAltLink = !!(existingPrimary && existingPrimary !== targetId);
+
+    if (isAltLink) {
+      const alreadyAlt = (adminDoc?.vrchatAlts || []).some((a: any) => a?.vrchatUserId === targetId);
+      const altUpdate: any = {
+        $set: { updatedAt: new Date() },
+      };
+      if (!alreadyAlt) {
+        altUpdate.$push = { vrchatAlts: { vrchatUserId: targetId, vrchatUsername: displayName, linkedAt: new Date() } };
+      }
+      if (profile.ageVerified) {
+        altUpdate.$set.isAgeVerified = true;
+        altUpdate.$set.ageVerifiedAt = new Date();
+        altUpdate.$set.vrchatAgeVerified = true;
+      }
+      await Admin.findByIdAndUpdate(reqAdminId, altUpdate).catch(() => null);
+
+      if (adminDoc?.discordId) {
+        const userDoc = await User.findOne({ id: adminDoc.discordId }).select('vrchatUserId vrchatAlts').catch(() => null);
+        const userAlreadyAlt = (userDoc?.vrchatAlts || []).some((a: any) => a?.vrchatUserId === targetId);
+        const mirrorAlt: any = { $set: { updatedAt: new Date() } };
+        if (!userAlreadyAlt && userDoc?.vrchatUserId !== targetId) {
+          mirrorAlt.$push = { vrchatAlts: { vrchatUserId: targetId, vrchatUsername: displayName, linkedAt: new Date() } };
+        }
+        if (profile.ageVerified) {
+          mirrorAlt.$set.isAgeVerified = true;
+          mirrorAlt.$set.ageVerifiedAt = new Date();
+        }
+        await User.findOneAndUpdate({ id: adminDoc.discordId }, mirrorAlt).catch(() => null);
+      }
+    } else {
+      const adminUpdate: any = {
         $set: {
           vrchatUserId: targetId,
           vrchatUsername: displayName,
@@ -1261,13 +1300,34 @@ export async function completeVRChatLinkRequest(options: {
         },
       };
       if (profile.ageVerified) {
-        mirrorUpdate.$set.isAgeVerified = true;
-        mirrorUpdate.$set.ageVerifiedAt = new Date();
+        adminUpdate.$set.isAgeVerified = true;
+        adminUpdate.$set.ageVerifiedAt = new Date();
       }
-      await User.findOneAndUpdate(
-        { id: adminDoc.discordId },
-        mirrorUpdate
-      ).catch(() => null);
+      // Linking a primary that used to be an alt — drop the now-duplicate alt entry.
+      if ((adminDoc?.vrchatAlts || []).some((a: any) => a?.vrchatUserId === targetId)) {
+        adminUpdate.$pull = { vrchatAlts: { vrchatUserId: targetId } };
+      }
+      await Admin.findByIdAndUpdate(reqAdminId, adminUpdate).catch(() => null);
+      // If the admin also has a linked Discord ID, mirror the VRChat link onto the User doc
+      if (adminDoc?.discordId) {
+        const mirrorUpdate: any = {
+          $set: {
+            vrchatUserId: targetId,
+            vrchatUsername: displayName,
+            vrchatAgeVerified: profile.ageVerified === true,
+            updatedAt: new Date(),
+          },
+        };
+        if (profile.ageVerified) {
+          mirrorUpdate.$set.isAgeVerified = true;
+          mirrorUpdate.$set.ageVerifiedAt = new Date();
+        }
+        if (targetId) mirrorUpdate.$pull = { vrchatAlts: { vrchatUserId: targetId } };
+        await User.findOneAndUpdate(
+          { id: adminDoc.discordId },
+          mirrorUpdate
+        ).catch(() => null);
+      }
     }
   }
 

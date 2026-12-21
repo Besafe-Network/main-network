@@ -299,7 +299,7 @@ export const UserProfileCard: React.FC<UserProfileCardProps> = ({
               {profile.discordId ? (
                 <span className="text-indigo-400 flex items-center gap-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-indigo-400" />
-                  Linked
+                  {(profile.discordAlts?.length ?? 0) > 0 ? `${1 + (profile.discordAlts?.length ?? 0)} linked` : 'Linked'}
                 </span>
               ) : (
                 <span className="text-zinc-500">Not Linked</span>
@@ -320,7 +320,9 @@ export const UserProfileCard: React.FC<UserProfileCardProps> = ({
               {profile.vrchatUserId ? (
                 <span className="text-emerald-400 flex items-center gap-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                  {profile.vrchatUsername || 'Connected'}
+                  {(profile.vrchatAlts?.length ?? 0) > 0
+                    ? `${1 + (profile.vrchatAlts?.length ?? 0)} linked`
+                    : (profile.vrchatUsername || 'Connected')}
                 </span>
               ) : (
                 <span className="text-zinc-500">Not Linked</span>

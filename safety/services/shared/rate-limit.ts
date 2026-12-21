@@ -25,3 +25,7 @@ export const submissionLimiter = makeLimiter(60 * 60 * 1000, 30);
 
 /** First-admin setup endpoint. */
 export const setupLimiter = makeLimiter(60 * 60 * 1000, 10);
+
+/** API-key applications — unauthenticated by design, scanner magnet. A real
+ *  project applies once; eight per hour per IP is generous headroom. */
+export const keyApplicationLimiter = makeLimiter(60 * 60 * 1000, 8);

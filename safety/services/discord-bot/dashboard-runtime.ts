@@ -35,7 +35,7 @@ import {
   entersState,
 } from '@discordjs/voice';
 import { ShardConfig } from './k8s-sharding';
-import { buildTransparentBanDM, calculateDynamicTrustIndex, isValidDiscordSnowflake, ShardGuildCount } from '../shared/models';
+import { applyDiscordLink, buildTransparentBanDM, calculateDynamicTrustIndex, isValidDiscordSnowflake, ShardGuildCount } from '../shared/models';
 import { generateCodeFromAlphabet } from '../shared/crypto-utils';
 import { registerGuildSecurityFeatures, startSecurityDigestScheduler, recordSecurityEvent } from './guild-security';
 import { fetchCustomBanlistCached } from '../shared/custom-banlist-cache';
@@ -2211,7 +2211,11 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
           }
 
           if (linkData.adminId) {
-            await Admin.findByIdAndUpdate(linkData.adminId, { $set: { discordId: interaction.user.id } });
+            const linkResult = await applyDiscordLink({
+              adminId: String(linkData.adminId),
+              discordId: interaction.user.id,
+              discordUsername: interaction.user.tag,
+            });
             await LinkCode.deleteOne({ _id: linkData._id });
 
             // Auto-verify if either account was verified
@@ -2220,8 +2224,11 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
               discordId: interaction.user.id
             });
 
+            const placementNote = linkResult.placement === 'alt'
+              ? ' *(added as an additional account — your primary stays unchanged)*'
+              : '';
             return await interaction.editReply({ 
-              content: `✅ Successfully linked your Discord account (**${interaction.user.tag}**) to your web dashboard account!${autoMatch ? ' 🔞 Your account has also been automatically age-verified!' : ''}` 
+              content: `✅ Successfully linked your Discord account (**${interaction.user.tag}**) to your web dashboard account!${placementNote}${autoMatch ? ' 🔞 Your account has also been automatically age-verified!' : ''}` 
             });
           } else if (linkData.discordId) {
             return await interaction.editReply({ 
@@ -2231,7 +2238,9 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
         }
 
         // Check if user is already linked
-        const alreadyLinked = await Admin.findOne({ discordId: interaction.user.id });
+        const alreadyLinked = await Admin.findOne({
+          $or: [{ discordId: interaction.user.id }, { 'discordAlts.discordId': interaction.user.id }],
+        });
         if (alreadyLinked) {
           try {
             return await interaction.editReply({ content: `✅ Your Discord account is already linked to dashboard account: **${alreadyLinked.username}**.` });

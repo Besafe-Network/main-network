@@ -47,13 +47,24 @@ export const PlatformSettings: React.FC<PlatformSettingsProps> = ({
   const [copiedWebCode, setCopiedWebCode] = useState(false);
 
   // VRChat Link state
-  const [vrchatUserIdInput, setVrchatUserIdInput] = useState(profile?.vrchatUserId || '');
-  const [vrchatUsernameInput, setVrchatUsernameInput] = useState(profile?.vrchatUsername || '');
+  const [vrchatUserIdInput, setVrchatUserIdInput] = useState('');
+  const [vrchatUsernameInput, setVrchatUsernameInput] = useState('');
   const [isLinkingVRChat, setIsLinkingVRChat] = useState(false);
   const [isVerifyingVRChat, setIsVerifyingVRChat] = useState(false);
   const [vrchatPending, setVrchatPending] = useState<{ requestId: string; code: string; vrchatUserId: string; vrchatUsername: string; expiresAt?: string } | null>(null);
   const [vrchatSuccess, setVrchatSuccess] = useState('');
   const [vrchatError, setVrchatError] = useState('');
+
+  // After every mutation we refetch /api/user/me — link/unlink operations
+  // reshuffle primary/alt placement server-side, so patching local state
+  // field-by-field would drift from the truth.
+  const refreshProfile = async () => {
+    try {
+      const token = localStorage.getItem('gg_token') || localStorage.getItem('adminToken') || '';
+      const res = await fetch('/api/user/me', { headers: { 'Authorization': `Bearer ${token}` } });
+      if (res.ok) onProfileUpdated(await res.json());
+    } catch { /* best effort — the next natural refetch heals state */ }
+  };
 
   // --- Discord Handlers ---
   const handleGenerateWebCode = async () => {
@@ -92,11 +103,9 @@ export const PlatformSettings: React.FC<PlatformSettingsProps> = ({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to link Discord account');
       
-      setDiscordSuccess('Discord account linked successfully!');
+      setDiscordSuccess(data.message || 'Discord account linked successfully!');
       setDiscordCodeInput('');
-      if (profile) {
-        onProfileUpdated({ ...profile, discordId: data.discordId });
-      }
+      await refreshProfile();
     } catch (err: any) {
       setDiscordError(err.message || 'Linking failed');
     } finally {
@@ -104,19 +113,22 @@ export const PlatformSettings: React.FC<PlatformSettingsProps> = ({
     }
   };
 
-  const handleUnlinkDiscord = async () => {
-    if (!confirm('Are you sure you want to unlink your Discord account?')) return;
+  const handleUnlinkDiscord = async (discordId?: string) => {
+    if (!confirm('Unlink this Discord account from your dashboard?')) return;
     try {
       const token = localStorage.getItem('gg_token') || localStorage.getItem('adminToken') || '';
       const res = await fetch('/api/user/unlink-discord', {
         method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify(discordId ? { discordId } : {})
       });
-      if (!res.ok) throw new Error('Failed to unlink Discord');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to unlink Discord');
       setDiscordSuccess('Discord account unlinked.');
-      if (profile) {
-        onProfileUpdated({ ...profile, discordId: null });
-      }
+      await refreshProfile();
     } catch (err: any) {
       setDiscordError(err.message || 'Unlink failed');
     }
@@ -159,14 +171,10 @@ export const PlatformSettings: React.FC<PlatformSettingsProps> = ({
         });
         setVrchatSuccess('');
       } else {
-        setVrchatSuccess('VRChat identity connected successfully!');
-        if (profile) {
-          onProfileUpdated({
-            ...profile,
-            vrchatUserId: vrchatUserIdInput.trim(),
-            vrchatUsername: vrchatUsernameInput.trim()
-          });
-        }
+        setVrchatSuccess(data.message || 'VRChat account connected successfully!');
+        setVrchatUserIdInput('');
+        setVrchatUsernameInput('');
+        await refreshProfile();
       }
     } catch (err: any) {
       setVrchatError(err.message || 'Failed to link VRChat');
@@ -193,14 +201,10 @@ export const PlatformSettings: React.FC<PlatformSettingsProps> = ({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Verification failed');
       setVrchatPending(null);
-      setVrchatSuccess(data.message || 'VRChat identity connected successfully!');
-      if (profile) {
-        onProfileUpdated({
-          ...profile,
-          vrchatUserId: data.vrchatUserId || vrchatPending.vrchatUserId,
-          vrchatUsername: data.vrchatUsername || vrchatPending.vrchatUsername
-        });
-      }
+      setVrchatSuccess(data.message || 'VRChat account connected successfully!');
+      setVrchatUserIdInput('');
+      setVrchatUsernameInput('');
+      await refreshProfile();
     } catch (err: any) {
       setVrchatError(err.message || 'Verification failed');
     } finally {
@@ -208,26 +212,23 @@ export const PlatformSettings: React.FC<PlatformSettingsProps> = ({
     }
   };
 
-  const handleUnlinkVRChat = async () => {
-    if (!confirm('Disconnect your VRChat identity from this profile?')) return;
+  const handleUnlinkVRChat = async (vrchatUserId?: string) => {
+    if (!confirm('Disconnect this VRChat account from your profile?')) return;
     try {
       const token = localStorage.getItem('gg_token') || localStorage.getItem('adminToken') || '';
       const res = await fetch('/api/user/unlink-vrchat', {
         method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify(vrchatUserId ? { vrchatUserId } : {})
       });
-      if (!res.ok) throw new Error('Failed to unlink VRChat');
-      setVrchatSuccess('VRChat identity disconnected.');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to unlink VRChat');
+      setVrchatSuccess('VRChat account disconnected.');
       setVrchatPending(null);
-      setVrchatUserIdInput('');
-      setVrchatUsernameInput('');
-      if (profile) {
-        onProfileUpdated({
-          ...profile,
-          vrchatUserId: '',
-          vrchatUsername: ''
-        });
-      }
+      await refreshProfile();
     } catch (err: any) {
       setVrchatError(err.message || 'Failed to unlink');
     }
@@ -281,29 +282,60 @@ export const PlatformSettings: React.FC<PlatformSettingsProps> = ({
                   Discord Account Connection
                 </h3>
                 <p className="text-xs text-zinc-400 font-mono">
-                  Link your Discord account to sync roles, access protected servers, and receive security alerts.
+                  Link your Discord accounts to sync roles, access protected servers, and receive security alerts — multiple accounts share one verification.
                 </p>
               </div>
 
               {profile?.discordId ? (
-                <div className="flex items-center gap-2">
-                  <span className="px-3 py-1 rounded-xl bg-indigo-950 border border-indigo-700 text-indigo-300 font-mono text-xs font-bold flex items-center gap-1.5">
-                    <Check className="w-3.5 h-3.5 text-indigo-400" />
-                    ID: {profile.discordId}
-                  </span>
-                  <button
-                    onClick={handleUnlinkDiscord}
-                    className="px-3 py-1 rounded-xl bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-800 font-mono text-xs font-bold transition-colors"
-                  >
-                    Disconnect
-                  </button>
-                </div>
+                <span className="px-3 py-1 rounded-xl bg-indigo-950 border border-indigo-700 text-indigo-300 font-mono text-xs font-bold flex items-center gap-1.5">
+                  <Check className="w-3.5 h-3.5 text-indigo-400" />
+                  {1 + (profile.discordAlts?.length ?? 0)} linked
+                </span>
               ) : (
                 <span className="px-3 py-1 rounded-xl bg-zinc-800 text-zinc-400 font-mono text-xs">
                   Not Connected
                 </span>
               )}
             </div>
+
+            {/* Linked Discord accounts — primary first, then additional accounts */}
+            {profile?.discordId && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-mono text-[11px] font-bold uppercase text-zinc-400">Linked accounts</h4>
+                  <p className="text-[10px] text-zinc-500 font-mono">Use either method below to add another account</p>
+                </div>
+                {[
+                  { id: profile.discordId, username: profile.discordUsername || '', isPrimary: true },
+                  ...(profile.discordAlts || []).map(a => ({ id: a.discordId, username: a.discordUsername || '', isPrimary: false }))
+                ].map(acc => (
+                  <div key={acc.id} className="flex items-center justify-between p-3 rounded-xl bg-zinc-800/60 border border-zinc-700/70">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-2 h-2 rounded-full bg-indigo-400 flex-shrink-0" />
+                      <div className="min-w-0">
+                        <p className="font-mono text-xs font-bold text-white truncate">
+                          {acc.username ? `@${acc.username}` : 'Discord account'}
+                          {acc.isPrimary && (
+                            <span className="ml-2 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-indigo-950 text-indigo-300 border border-indigo-700/80 align-middle">
+                              PRIMARY
+                            </span>
+                          )}
+                        </p>
+                        <p className="font-mono text-[10px] text-zinc-500 truncate">ID: {acc.id}</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleUnlinkDiscord(acc.id)}
+                      className="px-2.5 py-1 rounded-lg bg-rose-950/50 hover:bg-rose-900 text-rose-300 border border-rose-800/80 font-mono text-[10px] font-bold transition-colors flex items-center gap-1 flex-shrink-0"
+                    >
+                      <Unlink className="w-3 h-3" />
+                      Unlink
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {discordError && (
               <div className="p-3 bg-rose-950/60 border border-rose-800 rounded-xl text-rose-300 font-mono text-xs flex items-center gap-2">
@@ -472,29 +504,60 @@ export const PlatformSettings: React.FC<PlatformSettingsProps> = ({
                   VRChat Account Connection
                 </h3>
                 <p className="text-xs text-zinc-400 font-mono">
-                  Link your personal VRChat User ID to display your verified status and reputation badges.
+                  Link your VRChat accounts to carry your verified status and reputation everywhere you play — alts included.
                 </p>
               </div>
 
               {profile?.vrchatUserId ? (
-                <div className="flex items-center gap-2">
-                  <span className="px-3 py-1 rounded-xl bg-emerald-950 border border-emerald-700 text-emerald-300 font-mono text-xs font-bold flex items-center gap-1.5">
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
-                    {profile.vrchatUsername || profile.vrchatUserId}
-                  </span>
-                  <button
-                    onClick={handleUnlinkVRChat}
-                    className="px-3 py-1 rounded-xl bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-800 font-mono text-xs font-bold transition-colors"
-                  >
-                    Disconnect
-                  </button>
-                </div>
+                <span className="px-3 py-1 rounded-xl bg-emerald-950 border border-emerald-700 text-emerald-300 font-mono text-xs font-bold flex items-center gap-1.5">
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  {1 + (profile.vrchatAlts?.length ?? 0)} linked
+                </span>
               ) : (
                 <span className="px-3 py-1 rounded-xl bg-zinc-800 text-zinc-400 font-mono text-xs">
                   Not Connected
                 </span>
               )}
             </div>
+
+            {/* Linked VRChat accounts — primary first, then additional accounts */}
+            {profile?.vrchatUserId && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-mono text-[11px] font-bold uppercase text-zinc-400">Linked accounts</h4>
+                  <p className="text-[10px] text-zinc-500 font-mono">Link every account you play on — verification covers all of them</p>
+                </div>
+                {[
+                  { id: profile.vrchatUserId, username: profile.vrchatUsername || '', isPrimary: true },
+                  ...(profile.vrchatAlts || []).map(a => ({ id: a.vrchatUserId, username: a.vrchatUsername || '', isPrimary: false }))
+                ].map(acc => (
+                  <div key={acc.id} className="flex items-center justify-between p-3 rounded-xl bg-zinc-800/60 border border-zinc-700/70">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 flex-shrink-0" />
+                      <div className="min-w-0">
+                        <p className="font-mono text-xs font-bold text-white truncate">
+                          {acc.username || 'VRChat account'}
+                          {acc.isPrimary && (
+                            <span className="ml-2 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-emerald-950 text-emerald-300 border border-emerald-700/80 align-middle">
+                              PRIMARY
+                            </span>
+                          )}
+                        </p>
+                        <p className="font-mono text-[10px] text-zinc-500 truncate">{acc.id}</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleUnlinkVRChat(acc.id)}
+                      className="px-2.5 py-1 rounded-lg bg-rose-950/50 hover:bg-rose-900 text-rose-300 border border-rose-800/80 font-mono text-[10px] font-bold transition-colors flex items-center gap-1 flex-shrink-0"
+                    >
+                      <Unlink className="w-3 h-3" />
+                      Unlink
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {vrchatError && (
               <div className="p-3 bg-rose-950/60 border border-rose-800 rounded-xl text-rose-300 font-mono text-xs flex items-center gap-2">
@@ -587,7 +650,7 @@ export const PlatformSettings: React.FC<PlatformSettingsProps> = ({
                   disabled={isLinkingVRChat || !!vrchatPending}
                   className="w-full py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-zinc-950 font-mono text-xs font-bold transition-all disabled:opacity-50 shadow-md"
                 >
-                  {isLinkingVRChat ? 'Starting...' : vrchatPending ? 'Verification Pending' : 'Link VRChat Account'}
+                  {isLinkingVRChat ? 'Starting...' : vrchatPending ? 'Verification Pending' : profile?.vrchatUserId ? 'Link Another Account' : 'Link VRChat Account'}
                 </button>
               </div>
             </form>

@@ -1,5 +1,5 @@
 import express from 'express';
-import { escapeRegex, toHttpUrlOrEmpty } from '../../shared/models';
+import { applyDiscordLink, escapeRegex, toHttpUrlOrEmpty } from '../../shared/models';
 import { invalidateCustomBanlistCache } from '../../shared/custom-banlist-cache';
 import { generateCodeFromAlphabet, hashSecret } from '../../shared/crypto-utils';
 import { getJwtSecret } from '../../shared/jwt-secret';
@@ -575,6 +575,23 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
     }
   });
 
+  // Bulk-reject every pending application — the cleanup answer to scanner
+  // floods. Returns the count so the UI can report what it did.
+  app.post('/api/admin/api-key-requests/reject-all', authenticateToken, isAdmin, async (req: any, res) => {
+    try {
+      const result = await ApiKeyRequest.updateMany({ status: 'pending' }, { $set: { status: 'rejected' } });
+      await new Log({
+        action: 'API_KEY_REQUESTS_REJECT_ALL',
+        adminId: req.user.username,
+        targetId: 'bulk',
+        details: `Bulk-rejected ${result.modifiedCount} pending API key request(s)`
+      }).save().catch(() => null);
+      res.json({ success: true, rejected: result.modifiedCount });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to bulk-reject requests' });
+    }
+  });
+
   app.post('/api/admin/api-key-requests/:id/action', authenticateToken, isAdmin, async (req: any, res) => {
     try {
       const { status } = req.body;
@@ -620,16 +637,27 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
   });
 
   // Guild Management Routes
+  // Every discord identity linked to the account — ownership checks must be
+  // alt-aware now that users link multiple discord accounts.
+  function linkedDiscordIds(adminUser: any): string[] {
+    return [
+      adminUser?.discordId,
+      ...((adminUser?.discordAlts || []) as any[]).map(a => a?.discordId)
+    ].filter(Boolean).map(String);
+  }
+
   app.get('/api/user/guilds', authenticateToken, async (req: any, res) => {
     try {
       const adminUser = await Admin.findById(req.user.id);
       if (!adminUser) return res.status(404).json({ error: 'User not found' });
 
+      const ownerIds = linkedDiscordIds(adminUser);
+
       let guilds;
       if (adminUser.role === 'admin') {
         guilds = await Guild.find();
-      } else if (adminUser.discordId) {
-        guilds = await Guild.find({ ownerId: adminUser.discordId });
+      } else if (ownerIds.length > 0) {
+        guilds = await Guild.find({ ownerId: { $in: ownerIds } });
       } else {
         guilds = [];
       }
@@ -689,7 +717,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       const guild = await Guild.findOne({ id: guildId });
       if (!guild) return res.status(404).json({ error: 'Guild not found' });
 
-      if (adminUser.role !== 'admin' && guild.ownerId !== adminUser.discordId) {
+      if (adminUser.role !== 'admin' && !linkedDiscordIds(adminUser).includes(String(guild.ownerId))) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
@@ -781,7 +809,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       const guild = await Guild.findOne({ id: guildId });
       if (!guild) return res.status(404).json({ error: 'Guild not found' });
 
-      if (adminUser.role !== 'admin' && guild.ownerId !== adminUser.discordId) {
+      if (adminUser.role !== 'admin' && !linkedDiscordIds(adminUser).includes(String(guild.ownerId))) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
@@ -820,7 +848,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       const guild = await Guild.findOne({ id: guildId });
       if (!guild) return res.status(404).json({ error: 'Guild not found' });
 
-      if (adminUser.role !== 'admin' && (!adminUser.discordId || guild.ownerId !== adminUser.discordId)) {
+      if (adminUser.role !== 'admin' && !linkedDiscordIds(adminUser).includes(String(guild.ownerId))) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
@@ -868,7 +896,7 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       const guild = await Guild.findOne({ id: guildId });
       if (!guild) return res.status(404).json({ error: 'Guild not found' });
 
-      if (adminUser.role !== 'admin' && (!adminUser.discordId || guild.ownerId !== adminUser.discordId)) {
+      if (adminUser.role !== 'admin' && !linkedDiscordIds(adminUser).includes(String(guild.ownerId))) {
         return res.status(403).json({ error: 'Permission denied' });
       }
 
@@ -1348,7 +1376,8 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         return res.status(400).json({ error: `This code (${linkData.code}) was generated on the web. Run "/link code: ${linkData.code}" in Discord to complete linking.` });
       }
 
-      await Admin.findByIdAndUpdate(req.user.id, { $set: { discordId: linkData.discordId } });
+      const discordUsername = (await User.findOne({ id: linkData.discordId }).select('username').lean().catch(() => null))?.username || '';
+      await applyDiscordLink({ adminId: String(req.user.id), discordId: String(linkData.discordId), discordUsername });
       await LinkCode.deleteOne({ _id: linkData._id });
 
       // Auto-verify if the newly linked Discord user is verified
@@ -1386,7 +1415,41 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
   app.post('/api/user/unlink-discord', authenticateToken, async (req: any, res) => {
     try {
-      await Admin.findByIdAndUpdate(req.user.id, { $unset: { discordId: 1 } });
+      // Optional body.discordId targets a specific linked account; omitting it
+      // unlinks the primary. Unlinking the primary promotes the oldest alt so
+      // the account keeps a primary discord identity — mirrors the v1 app API.
+      const admin = await Admin.findById(req.user.id).select('discordId discordAlts').catch(() => null);
+      if (!admin) return res.status(404).json({ error: 'User not found' });
+
+      const primary = String((admin as any).discordId || '');
+      const target = (String(req.body?.discordId || '').trim()) || primary;
+      if (!target) return res.status(400).json({ error: 'No Discord account linked' });
+
+      if (target === primary) {
+        const alts: any[] = Array.isArray((admin as any).discordAlts) ? (admin as any).discordAlts : [];
+        const next = alts[0];
+        if (next?.discordId) {
+          await Admin.findByIdAndUpdate(req.user.id, {
+            $set: { discordId: String(next.discordId), discordUsername: next.discordUsername || '', updatedAt: new Date() },
+            $pull: { discordAlts: { discordId: String(next.discordId) } } as any,
+          }).catch(() => null);
+        } else {
+          await Admin.findByIdAndUpdate(req.user.id, {
+            $unset: { discordId: 1, discordUsername: 1 },
+            $set: { updatedAt: new Date() },
+          }).catch(() => null);
+        }
+        return res.json({ success: true, message: 'Discord account unlinked successfully.' });
+      }
+
+      const before = (Array.isArray((admin as any).discordAlts) ? (admin as any).discordAlts : []).length;
+      await Admin.findByIdAndUpdate(req.user.id, {
+        $pull: { discordAlts: { discordId: target } } as any,
+        $set: { updatedAt: new Date() },
+      }).catch(() => null);
+      const after = await Admin.findById(req.user.id).select('discordAlts').lean().catch(() => null);
+      const remaining = Array.isArray((after as any)?.discordAlts) ? (after as any).discordAlts.length : before;
+      if (remaining === before) return res.status(404).json({ error: 'That Discord account is not linked' });
       res.json({ success: true, message: 'Discord account unlinked successfully.' });
     } catch (e) {
       res.status(500).json({ error: 'Failed to unlink Discord account' });
@@ -1461,8 +1524,11 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         avatarUrl: admin.avatarUrl || '',
         bio: admin.bio || '',
         discordId: admin.discordId || null,
+        discordUsername: (admin as any).discordUsername || '',
+        discordAlts: Array.isArray((admin as any).discordAlts) ? (admin as any).discordAlts : [],
         vrchatUserId: admin.vrchatUserId || discordUserData?.vrchatUserId || '',
         vrchatUsername: admin.vrchatUsername || '',
+        vrchatAlts: Array.isArray((admin as any).vrchatAlts) ? (admin as any).vrchatAlts : (discordUserData?.vrchatAlts || []),
         dawnchatId: admin.dawnchatId || '',
         dawnchatUsername: admin.dawnchatUsername || '',
         dawnchatSettings: admin.dawnchatSettings || {
@@ -1528,17 +1594,8 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
         return res.status(400).json({ error: 'VRChat username, User ID, or profile URL is required' });
       }
 
-      // Already linked to this same account?
-      if (adminUser.vrchatUserId) {
-        const same = extractVRChatUserId(vrchatUserId || vrchatUsername || '') === adminUser.vrchatUserId
-          || (vrchatUsername && vrchatUsername === adminUser.vrchatUsername);
-        if (same) {
-          return res.json({ success: true, pending: false, user: adminUser, message: 'This VRChat account is already linked.' });
-        }
-        return res.status(400).json({ error: `Your dashboard is already linked to **${adminUser.vrchatUsername || adminUser.vrchatUserId}**. Unlink it first to connect a different account.` });
-      }
-
-      // Resolve to a usr_ ID
+      // Resolve to a usr_ ID first — the already-linked check needs the
+      // canonical ID because inputs can be usernames, URLs, or raw IDs.
       let resolvedId = extractVRChatUserId(String(vrchatUserId || vrchatUsername || ''));
       let resolvedName = String(vrchatUsername || '').trim();
       if (!resolvedId.startsWith('usr_')) {
@@ -1550,6 +1607,13 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
       }
       if (!resolvedId.startsWith('usr_')) {
         return res.status(404).json({ error: 'Could not find that VRChat user. Check the spelling or use their usr_... ID.' });
+      }
+
+      // Already linked to this exact account — as primary or as an alt?
+      // Additional accounts are welcome: completion places them into vrchatAlts.
+      const linkedAlts = Array.isArray((adminUser as any).vrchatAlts) ? (adminUser as any).vrchatAlts : [];
+      if (resolvedId === adminUser.vrchatUserId || linkedAlts.some((a: any) => a?.vrchatUserId === resolvedId)) {
+        return res.json({ success: true, pending: false, user: adminUser, message: 'This VRChat account is already linked.' });
       }
 
       // Reuse an existing pending request or create a new one
@@ -1635,21 +1699,70 @@ export function registerIntegrationsRoutes(app: express.Express, context: any) {
 
   app.post('/api/user/unlink-vrchat', authenticateToken, async (req: any, res) => {
     try {
-      const adminUser = await Admin.findById(req.user.id).select('discordId').catch(() => null);
-      await Admin.findByIdAndUpdate(req.user.id, { $unset: { vrchatUserId: 1, vrchatUsername: 1, vrchatAgeVerified: 1 } });
-      const cancelOr: any[] = [{ adminId: String(req.user.id) }];
-      if (adminUser?.discordId) cancelOr.push({ discordUserId: String(adminUser.discordId) });
-      if (adminUser?.discordId) {
-        await User.findOneAndUpdate(
-          { id: adminUser.discordId },
-          { $unset: { vrchatUserId: 1, vrchatUsername: 1, vrchatAgeVerified: 1 }, $set: { updatedAt: new Date() } }
+      // Optional body.vrchatUserId targets a specific linked account; omitting
+      // it unlinks the primary. Mirrors the v1 app API exactly — unlinking the
+      // primary promotes the newest alt so the account never ends up in the
+      // vrchat-less-but-with-alts state nothing else expects.
+      const targetInput = String(req.body?.vrchatUserId || '').trim();
+      const admin = await Admin.findById(req.user.id);
+      if (!admin) return res.status(404).json({ error: 'User not found' });
+
+      const target = targetInput ? extractVRChatUserId(targetInput) : String(admin.vrchatUserId || '');
+      if (!target) return res.status(400).json({ error: 'No VRChat account linked' });
+
+      const isPrimary = String(admin.vrchatUserId || '') === target;
+      const isAlt = (((admin as any).vrchatAlts || []) as any[]).some((a: any) => a?.vrchatUserId === target);
+      if (!isPrimary && !isAlt) return res.status(404).json({ error: 'That VRChat account is not linked to you' });
+
+      let lostPrimary = false;
+      if (isPrimary) {
+        const alts = [...(((admin as any).vrchatAlts || []) as any[])];
+        const promoted: any = alts.pop() || null;
+        admin.vrchatUserId = promoted?.vrchatUserId || '';
+        admin.vrchatUsername = promoted?.vrchatUsername || '';
+        (admin as any).vrchatAlts = alts;
+        if (!promoted) {
+          admin.vrchatAgeVerified = false;
+          lostPrimary = true;
+        }
+      } else {
+        (admin as any).vrchatAlts = (((admin as any).vrchatAlts || []) as any[]).filter((a: any) => a?.vrchatUserId !== target);
+      }
+      await admin.save();
+
+      // Mirror onto the discord user record — best effort, same as v1
+      if (admin.discordId) {
+        if (isPrimary) {
+          const mirrorUpdate: any = {
+            $set: {
+              vrchatUserId: admin.vrchatUserId || '',
+              vrchatUsername: admin.vrchatUsername || '',
+              vrchatAlts: (admin as any).vrchatAlts || [],
+              updatedAt: new Date(),
+            },
+          };
+          if (lostPrimary) mirrorUpdate.$unset = { vrchatAgeVerified: 1 };
+          await User.findOneAndUpdate({ id: admin.discordId }, mirrorUpdate).catch(() => null);
+        } else {
+          await User.findOneAndUpdate(
+            { id: admin.discordId },
+            { $pull: { vrchatAlts: { vrchatUserId: target } }, $set: { updatedAt: new Date() } },
+          ).catch(() => null);
+        }
+      }
+
+      // Cancel any pending link requests when nothing remains linked
+      const nothingLeft = !admin.vrchatUserId && (((admin as any).vrchatAlts || []) as any[]).length === 0;
+      if (nothingLeft) {
+        const cancelOr: any[] = [{ adminId: String(req.user.id) }];
+        if (admin.discordId) cancelOr.push({ discordUserId: String(admin.discordId) });
+        await VRChatLinkRequest.updateMany(
+          { status: 'pending', $or: cancelOr },
+          { $set: { status: 'cancelled', updatedAt: new Date() } }
         ).catch(() => null);
       }
-      await VRChatLinkRequest.updateMany(
-        { status: 'pending', $or: cancelOr },
-        { $set: { status: 'cancelled', updatedAt: new Date() } }
-      ).catch(() => null);
-      res.json({ success: true, message: 'VRChat identity disconnected.' });
+
+      res.json({ success: true, message: 'VRChat account disconnected.' });
     } catch (e: any) {
       res.status(500).json({ error: 'Failed to unlink VRChat identity' });
     }
