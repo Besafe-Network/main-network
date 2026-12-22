@@ -311,6 +311,9 @@ function MainLayout() {
               <Link to="/staff-training" className="text-sm text-amber-400 font-bold hover:opacity-100 transition-opacity">Staff Training & SOP</Link>
               <Link to="/terms" className="text-sm opacity-70 hover:opacity-100 transition-opacity">Terms of Service</Link>
               <Link to="/privacy" className="text-sm opacity-70 hover:opacity-100 transition-opacity">Privacy Policy</Link>
+              <a href="https://legal.chillboiostudios.com/guidelines/besafe-network/" target="_blank" rel="noopener noreferrer" className="text-sm opacity-70 hover:opacity-100 transition-opacity">Community Guidelines</a>
+              <a href="https://legal.chillboiostudios.com/account-deletion/" target="_blank" rel="noopener noreferrer" className="text-sm opacity-70 hover:opacity-100 transition-opacity">Account &amp; Data Deletion</a>
+              <a href="https://legal.chillboiostudios.com/" target="_blank" rel="noopener noreferrer" className="text-sm text-indigo-400 font-bold hover:opacity-100 transition-opacity">CStudios Legal Hub</a>
             </div>
           </div>
           <div>
