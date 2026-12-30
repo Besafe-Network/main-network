@@ -404,7 +404,7 @@ export default function Dashboard() {
   const [activeApiKeys, setActiveApiKeys] = useState<any[]>([]);
   const [revokingKey, setRevokingKey] = useState<{ id: string; botName: string; botId: string; key: string } | null>(null);
   const [showCreateKeyForm, setShowCreateKeyForm] = useState(false);
-  const [createKeyForm, setCreateKeyForm] = useState({ botName: '', botId: '', ownerEmail: '', scope: 'admin' });
+  const [createKeyForm, setCreateKeyForm] = useState({ botName: '', botId: '', ownerEmail: '', scope: 'admin', isPremium: false });
   const [isCreatingKey, setIsCreatingKey] = useState(false);
   const [newlyIssuedKey, setNewlyIssuedKey] = useState<{ key: string; botName: string; scope: string } | null>(null);
   const [issuedKeyCopied, setIssuedKeyCopied] = useState(false);
@@ -480,6 +480,9 @@ export default function Dashboard() {
   const [smtpFrom, setSmtpFrom] = useState('');
   const [smtpRejectUnauthorized, setSmtpRejectUnauthorized] = useState(false);
   const [showSmtpPass, setShowSmtpPass] = useState(false);
+  const [geminiApiKey, setGeminiApiKey] = useState('');
+  const [geminiModel, setGeminiModel] = useState('gemini-2.5-flash');
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [testEmailRecipient, setTestEmailRecipient] = useState('');
   const [isTestingSmtp, setIsTestingSmtp] = useState(false);
   const [smtpTestFeedback, setSmtpTestFeedback] = useState<{
@@ -1018,6 +1021,8 @@ export default function Dashboard() {
             setTwoFactorAuthAccountId(config.twoFactorAuthAccountId || '');
             setVrchatBots(config.vrchatBots || []);
             setDisableAgeVerifyCommand(Boolean(config.disableAgeVerifyCommand));
+            setGeminiApiKey(config.geminiApiKey || '');
+            setGeminiModel(config.geminiModel || 'gemini-2.5-flash');
             setDiscordBotStatus(config.discordBotStatus || 'online');
             setDiscordBotActivityType(config.discordBotActivityType || 'CUSTOM');
             setDiscordBotActivityText(config.discordBotActivityText || 'Keeping you safe with love ❤️');
@@ -1076,6 +1081,8 @@ export default function Dashboard() {
           twoFactorAuthAccountId,
           vrchatBots,
           disableAgeVerifyCommand,
+          geminiApiKey,
+          geminiModel,
           discordBotStatus,
           discordBotActivityType,
           discordBotActivityText,
@@ -2097,7 +2104,8 @@ export default function Dashboard() {
           botName: createKeyForm.botName.trim(),
           botId: createKeyForm.botId.trim(),
           ownerEmail: createKeyForm.ownerEmail.trim(),
-          scope: createKeyForm.scope
+          scope: createKeyForm.scope,
+          isPremium: createKeyForm.isPremium
         })
       });
       const data = await res.json().catch(() => ({}));
@@ -2105,7 +2113,7 @@ export default function Dashboard() {
         setNewlyIssuedKey({ key: data.key, botName: data.botName, scope: data.scope });
         setIssuedKeyCopied(false);
         setShowCreateKeyForm(false);
-        setCreateKeyForm({ botName: '', botId: '', ownerEmail: '', scope: 'admin' });
+        setCreateKeyForm({ botName: '', botId: '', ownerEmail: '', scope: 'admin', isPremium: false });
         fetchDashboardData(token!, role);
       } else {
         setError(data.error || 'Failed to issue API key.');
@@ -2138,6 +2146,30 @@ export default function Dashboard() {
       }
     } catch (err) {
       setError('Connection error while updating key scope.');
+    }
+  };
+
+  const handleToggleKeyPremium = async (id: string, isPremium: boolean) => {
+    const token = localStorage.getItem('gg_token');
+    try {
+      const res = await fetch(`/api/admin/api-keys/${id}/premium`, {
+        method: 'PATCH',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ isPremium })
+      });
+      if (res.ok) {
+        setSuccessMessage(`Premium access ${isPremium ? 'granted' : 'revoked'}.`);
+        fetchDashboardData(token!, role);
+        setTimeout(() => setSuccessMessage(''), 3000);
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || 'Failed to update premium status.');
+      }
+    } catch (err) {
+      setError('Connection error while updating premium status.');
     }
   };
 
@@ -6481,6 +6513,17 @@ export default function Dashboard() {
                           <option value="read">Read-Only — safety intelligence</option>
                         </select>
                       </div>
+                      <div className="md:col-span-2">
+                        <label className="flex items-center gap-2.5 px-3 py-2.5 bg-amber-50 border border-amber-200 rounded-lg cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={createKeyForm.isPremium}
+                            onChange={(e) => setCreateKeyForm({ ...createKeyForm, isPremium: e.target.checked })}
+                            className="w-4 h-4 cursor-pointer text-amber-600 rounded focus:ring-amber-500"
+                          />
+                          <span className="text-[10px] font-mono font-bold uppercase text-amber-800">Premium — grants access to AI evidence-analysis endpoints (paid inference)</span>
+                        </label>
+                      </div>
                     </div>
                     <div className="flex justify-end">
                       <button
@@ -6502,6 +6545,7 @@ export default function Dashboard() {
                         <th className="py-3 px-4">Key Token</th>
                         <th className="py-3 px-4">Owner Snowflake</th>
                         <th className="py-3 px-4">Scope</th>
+                        <th className="py-3 px-4">Premium</th>
                         <th className="py-3 px-4">Status</th>
                         <th className="py-3 px-4 text-right">Actions</th>
                       </tr>
@@ -6538,6 +6582,28 @@ export default function Dashboard() {
                                     : 'bg-sky-50 text-sky-700'
                               }`}>
                                 {(k.scope || 'write') === 'admin' ? 'Admin' : (k.scope || 'write') === 'write' ? 'Read/Write' : 'Read-Only'}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4">
+                            {role === 'admin' ? (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleKeyPremium(k._id, !k.isPremium)}
+                                title={k.isPremium ? 'Revoke premium access' : 'Grant premium access'}
+                                className={`text-[9px] font-mono font-bold uppercase px-2 py-1 rounded border cursor-pointer transition-colors ${
+                                  k.isPremium
+                                    ? 'bg-amber-100 text-amber-800 border-amber-300 hover:bg-amber-200'
+                                    : 'bg-zinc-50 text-zinc-400 border-zinc-200 hover:bg-zinc-100'
+                                }`}
+                              >
+                                {k.isPremium ? '★ Premium' : '—'}
+                              </button>
+                            ) : (
+                              <span className={`text-[9px] font-mono font-bold uppercase px-2 py-0.5 rounded ${
+                                k.isPremium ? 'bg-amber-100 text-amber-800' : 'bg-zinc-50 text-zinc-400'
+                              }`}>
+                                {k.isPremium ? '★ Premium' : '—'}
                               </span>
                             )}
                           </td>
@@ -7616,6 +7682,67 @@ export default function Dashboard() {
                 >
                   <Save className="w-3.5 h-3.5" />
                   Save Bot Presence
+                </button>
+              </div>
+
+              {/* GEMINI AI — PREMIUM EVIDENCE ANALYSIS */}
+              <div className="bg-white rounded-2xl border border-zinc-200/80 p-6 space-y-5 shadow-sm lg:col-span-3">
+                <div className="border-b border-zinc-100 pb-3 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-5 h-5 text-amber-500" />
+                    <h3 className="font-black text-sm uppercase tracking-wider text-zinc-800">Gemini AI — Evidence Analysis</h3>
+                  </div>
+                  <span className={`px-2 py-0.5 rounded font-mono text-[9px] uppercase font-bold ${
+                    geminiApiKey.trim() ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                  }`}>
+                    {geminiApiKey.trim() ? 'Configured' : 'Unconfigured'}
+                  </span>
+                </div>
+
+                <p className="text-xs text-zinc-500 leading-relaxed font-mono">
+                  Powers the premium <span className="font-bold text-zinc-700">POST /api/v2/evidence/analyze</span> endpoint: partners drop raw evidence dumps (chat logs, drive links, notes) and receive a structured case file — Discord/VRChat identifiers, evidence catalog, and a plain-language ban reason. Only keys marked <span className="font-bold text-amber-700">★ Premium</span> in API key management can call it. Get a key at aistudio.google.com — every analysis call is a paid inference against this key.
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-[10px] font-mono font-black uppercase opacity-65 mb-1">Gemini API Key</label>
+                    <div className="relative">
+                      <input
+                        type={showGeminiKey ? 'text' : 'password'}
+                        value={geminiApiKey}
+                        onChange={(e) => setGeminiApiKey(e.target.value)}
+                        placeholder="AIza..."
+                        className="w-full bg-zinc-50 border border-zinc-300 rounded-xl p-3 pr-10 text-xs font-mono focus:outline-none focus:border-indigo-500 focus:bg-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowGeminiKey((prev) => !prev)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700"
+                        title={showGeminiKey ? 'Hide key' : 'Show key'}
+                      >
+                        {showGeminiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-mono font-black uppercase opacity-65 mb-1">Model</label>
+                    <input
+                      type="text"
+                      value={geminiModel}
+                      onChange={(e) => setGeminiModel(e.target.value)}
+                      placeholder="gemini-2.5-flash"
+                      className="w-full bg-zinc-50 border border-zinc-300 rounded-xl p-3 text-xs font-mono focus:outline-none focus:border-indigo-500 focus:bg-white"
+                    />
+                    <p className="text-[10px] font-mono text-zinc-400 mt-1">Flash models are fast and cheap; Pro models analyze more carefully but cost more per call.</p>
+                  </div>
+                </div>
+
+                <button
+                  onClick={handleUpdateSystemConfig}
+                  className="w-full py-3 bg-[#141414] text-white font-bold text-xs uppercase tracking-widest rounded-xl hover:bg-zinc-800 shadow-sm flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  Save AI Configuration
                 </button>
               </div>
 

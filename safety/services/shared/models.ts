@@ -291,6 +291,11 @@ export const systemConfigSchema = new mongoose.Schema({
     lastCheckedAt: { type: Date, default: Date.now }
   }],
   disableAgeVerifyCommand: { type: Boolean, default: false },
+  // Gemini AI — powers the premium evidence-analysis API endpoints. The key is
+  // a Google AI Studio / GCP API key, never exposed to clients; geminiModel can
+  // be overridden as Google retires model generations.
+  geminiApiKey: { type: String, default: "" },
+  geminiModel: { type: String, default: "gemini-2.5-flash" },
   discordBotStatus: { type: String, enum: ['online', 'idle', 'dnd', 'invisible'], default: 'online' },
   discordBotActivityType: { type: String, default: 'CUSTOM' },
   discordBotActivityText: { type: String, default: 'Keeping you safe with love ❤️' },
@@ -573,6 +578,10 @@ export const apiKeySchema = new mongoose.Schema({
   // enforcement access (bans, unbans, verifications, guild/banlist management).
   // Legacy keys created before scopes existed have no value and are treated as 'write'.
   scope: { type: String, enum: ['read', 'write', 'admin'], default: 'write' },
+  // Premium keys may call AI-powered endpoints (evidence analysis). Premium is
+  // orthogonal to scope — a key needs both the right scope AND premium for
+  // premium-gated mutating endpoints. Toggled by staff only.
+  isPremium: { type: Boolean, default: false },
   isRevoked: { type: Boolean, default: false },
   revocationReason: String,
   revokedAt: Date,

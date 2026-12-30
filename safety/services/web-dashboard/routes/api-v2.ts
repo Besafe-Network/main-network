@@ -23,10 +23,11 @@ import { findUserByQuery } from '../user-lookup';
 import { serviceClient } from '../service-client';
 import { hashSecret } from '../../shared/crypto-utils';
 import { enqueueEnforcement } from '../enforcement-queue';
-import { submissionLimiter, keyApplicationLimiter } from '../../shared/rate-limit';
+import { submissionLimiter, keyApplicationLimiter, aiAnalysisLimiter } from '../../shared/rate-limit';
 import { notifyAdmins } from '../../shared/email';
 import { getOpenApiJson, getOpenApiYaml } from '../openapi-spec';
 import { validateApplicationFields, scoreApplicationSpam, SPAM_SCORE_THRESHOLD } from '../../shared/spam-filter';
+import { analyzeEvidenceWithGemini, mergeAnalysis } from '../../shared/gemini';
 
 // ---------------------------------------------------------------------------
 // BeSafe Network Developer API v2
@@ -167,6 +168,16 @@ export function registerApiV2Routes(app: express.Express, context: any) {
     next();
   };
 
+  // Premium tier: AI-powered endpoints. Orthogonal to scope — even an admin key
+  // needs the premium flag, because every call is a paid inference.
+  const PREMIUM_ERROR = 'This endpoint requires a premium API key. Premium access is granted by BeSafe staff — contact staff to upgrade your key.';
+  const requirePremium = (req: any, res: any, next: any) => {
+    if (!req.apiKey?.isPremium) {
+      return res.status(403).json({ error: PREMIUM_ERROR, premium: false });
+    }
+    next();
+  };
+
   // Key application endpoints stay open so new developers can apply — and the
   // OpenAPI spec stays open so integrators can fetch it before they hold a key.
   app.use('/api/v2', (req: any, res: any, next: any) => {
@@ -196,6 +207,7 @@ export function registerApiV2Routes(app: express.Express, context: any) {
     res.json({
       botName: req.apiKey.botName,
       scope: req.apiKeyScope,
+      isPremium: !!req.apiKey.isPremium,
       keyPrefix: req.apiKey.keyPrefix || null,
       createdAt: req.apiKey.createdAt || null,
     });
@@ -1525,6 +1537,80 @@ export function registerApiV2Routes(app: express.Express, context: any) {
   });
 
   // =========================================================================
+  // PREMIUM — AI EVIDENCE ANALYSIS
+  // =========================================================================
+
+  // Dump a large body of raw evidence — chat logs, moderator notes, drive
+  // links, profile links, freeform text — and get back a structured case file:
+  // every Discord/VRChat identifier, a catalog of the evidence links, and a
+  // plain-language ban reason. Gemini does the semantic reading; a
+  // deterministic extraction pass guarantees no identifier is missed and the
+  // merge cross-checks the AI output against the raw input so hallucinated
+  // ids are impossible. Any key tier may call this — but the key must be
+  // premium. Requires Gemini to be configured in dashboard System Settings.
+  const EVIDENCE_CONTENT_CAP = 150_000;
+  const EVIDENCE_LINK_CAP = 50;
+
+  app.post('/api/v2/evidence/analyze', requirePremium, aiAnalysisLimiter, async (req: any, res) => {
+    try {
+      const content = typeof req.body?.content === 'string' ? req.body.content : '';
+      const context = typeof req.body?.context === 'string' ? req.body.context.slice(0, 2000) : '';
+      const subjectHint = typeof req.body?.subjectHint === 'string' ? req.body.subjectHint.slice(0, 200) : '';
+      const links: string[] = [];
+      for (const raw of (Array.isArray(req.body?.links) ? req.body.links : [])) {
+        const url = String(raw || '').trim().slice(0, 500);
+        if (/^https?:\/\//i.test(url) && !links.includes(url)) links.push(url);
+        if (links.length >= EVIDENCE_LINK_CAP) break;
+      }
+
+      if (!content.trim() && links.length === 0) {
+        return res.status(400).json({
+          error: 'Provide content (the evidence text dump) and/or links (evidence URLs). Both were empty.'
+        });
+      }
+      if (content.length > EVIDENCE_CONTENT_CAP) {
+        return res.status(400).json({
+          error: `content is too large — ${content.length} characters, maximum is ${EVIDENCE_CONTENT_CAP}. Split very large dumps into multiple analyses.`
+        });
+      }
+
+      const startedAt = Date.now();
+      let geminiResult;
+      try {
+        geminiResult = await analyzeEvidenceWithGemini({ content, links, context, subjectHint });
+      } catch (e: any) {
+        if (e?.code === 'not-configured') {
+          return res.status(503).json({
+            error: 'AI evidence analysis is not configured on this network — an administrator must set the Gemini API key in dashboard System Settings.',
+            configured: false
+          });
+        }
+        const status = e?.transient ? 503 : 502;
+        return res.status(status).json({ error: e?.message || 'AI analysis failed — try again later.' });
+      }
+
+      const analysis = mergeAnalysis(geminiResult.analysis, content, links);
+
+      await new Log({
+        action: 'API_EVIDENCE_ANALYSIS',
+        adminId: `API:${req.apiKey.botName}`,
+        targetId: analysis.primarySubject.discordId || analysis.primarySubject.vrchatUserId || 'unknown',
+        details: `AI evidence analysis by ${req.apiKey.botName}: ${analysis.counts.discordAccounts} Discord / ${analysis.counts.vrchatAccounts} VRChat accounts, ${analysis.counts.evidenceLinks} evidence links, complete=${analysis.complete}`
+      }).save().catch(() => null);
+
+      res.json({
+        success: true,
+        analysis,
+        model: geminiResult.model,
+        processingMs: Date.now() - startedAt
+      });
+    } catch (e: any) {
+      console.error('[EvidenceAnalysis] Unexpected failure:', e?.message || e);
+      res.status(500).json({ error: 'Failed to analyze evidence' });
+    }
+  });
+
+  // =========================================================================
   // KEY APPLICATION (unauthenticated)
   // =========================================================================
 
@@ -1622,7 +1708,7 @@ export function registerApiV2Routes(app: express.Express, context: any) {
       // Check if an active ApiKey has been issued for this email
       const issuedKeys = email
         ? await ApiKey.find({ ownerEmail: new RegExp(`^${escapeRegex(email)}$`, 'i') })
-            .select('botName botId scope isRevoked createdAt lastUsedAt')
+            .select('botName botId scope isPremium isRevoked createdAt lastUsedAt')
             .sort({ createdAt: -1 })
             .lean()
         : [];
@@ -1649,6 +1735,7 @@ export function registerApiV2Routes(app: express.Express, context: any) {
           botName: k.botName,
           botId: k.botId,
           scope: (k as any).scope || 'write',
+          isPremium: !!(k as any).isPremium,
           isRevoked: !!k.isRevoked,
           createdAt: k.createdAt,
           lastUsedAt: k.lastUsedAt

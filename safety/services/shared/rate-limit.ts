@@ -29,3 +29,8 @@ export const setupLimiter = makeLimiter(60 * 60 * 1000, 10);
 /** API-key applications — unauthenticated by design, scanner magnet. A real
  *  project applies once; eight per hour per IP is generous headroom. */
 export const keyApplicationLimiter = makeLimiter(60 * 60 * 1000, 8);
+
+/** Premium AI evidence analysis — every call is a paid Gemini inference over a
+ *  potentially huge document, so abuse has a real dollar cost. Twenty per hour
+ *  per IP is generous for legitimate incident-response workflows. */
+export const aiAnalysisLimiter = makeLimiter(60 * 60 * 1000, 20);

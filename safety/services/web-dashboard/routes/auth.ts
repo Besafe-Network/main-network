@@ -16,6 +16,7 @@ import { sendEnterpriseAgeVerifyCallback } from '../enterprise-utils';
 import { getJwtSecret } from '../../shared/jwt-secret';
 import { loginLimiter, passwordResetLimiter, verificationLimiter, submissionLimiter, setupLimiter } from '../../shared/rate-limit';
 import { invalidateMailConfigCache, sendTestEmail } from '../../shared/email';
+import { invalidateSystemConfigCache } from '../../shared/system-config-cache';
 
 export function registerAuthRoutes(app: express.Express, context: any) {
   const {
@@ -735,6 +736,8 @@ export function registerAuthRoutes(app: express.Express, context: any) {
       twoFactorAuthAccountId: '',
       vrchatBots: [],
       disableAgeVerifyCommand: false,
+      geminiApiKey: '',
+      geminiModel: 'gemini-2.5-flash',
       discordBotStatus: 'online',
       discordBotActivityType: 'CUSTOM',
       discordBotActivityText: 'Keeping you safe with love ❤️',
@@ -765,6 +768,8 @@ export function registerAuthRoutes(app: express.Express, context: any) {
       twoFactorAuthAccountId,
       vrchatBots,
       disableAgeVerifyCommand,
+      geminiApiKey,
+      geminiModel,
       discordBotStatus,
       discordBotActivityType,
       discordBotActivityText,
@@ -862,6 +867,14 @@ export function registerAuthRoutes(app: express.Express, context: any) {
     if (typeof disableAgeVerifyCommand === 'boolean') {
       updatePayload.disableAgeVerifyCommand = disableAgeVerifyCommand;
     }
+    // Gemini credentials are conditional — a config save from a client that
+    // doesn't know about the AI settings must never wipe the stored key.
+    if (typeof geminiApiKey === 'string') {
+      updatePayload.geminiApiKey = geminiApiKey.trim();
+    }
+    if (typeof geminiModel === 'string' && geminiModel.trim()) {
+      updatePayload.geminiModel = geminiModel.trim().slice(0, 100);
+    }
     const validBotStatuses = ['online', 'idle', 'dnd', 'invisible'];
     const validActivityTypes = ['PLAYING', 'STREAMING', 'LISTENING', 'WATCHING', 'COMPETING', 'CUSTOM'];
     if (typeof discordBotStatus === 'string' && validBotStatuses.includes(discordBotStatus)) {
@@ -882,7 +895,10 @@ export function registerAuthRoutes(app: express.Express, context: any) {
       { upsert: true, returnDocument: 'after' }
     );
     invalidateMailConfigCache();
-    
+    // Gemini keys must be live immediately — an admin testing the AI endpoint
+    // right after saving should not hit a stale 20s cache window.
+    invalidateSystemConfigCache();
+
     if (vrchatBotEnabled) {
       // Sync group lists and auth statuses for all configured bots in background
       void serviceClient.triggerVRChatSync();

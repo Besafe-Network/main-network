@@ -49,7 +49,7 @@ interface EndpointDoc {
   method: 'GET' | 'POST' | 'DELETE' | 'PUT';
   path: string;
   title: string;
-  category: 'User Safety' | 'Age Verification' | 'Threat Watchlist' | 'Reports & Appeals' | 'Enforcement' | 'Custom Banlists' | 'Guild Node Management' | 'Scam Link Defense';
+  category: 'User Safety' | 'Age Verification' | 'Threat Watchlist' | 'Reports & Appeals' | 'Enforcement' | 'Custom Banlists' | 'Guild Node Management' | 'Scam Link Defense' | 'AI Evidence Analysis';
   requiresAuth?: boolean;
   description: string;
   params: EndpointParam[];
@@ -92,7 +92,8 @@ export default function APIDocs() {
     'Enforcement', 
     'Custom Banlists', 
     'Guild Node Management',
-    'Scam Link Defense'
+    'Scam Link Defense',
+    'AI Evidence Analysis'
   ];
 
   const endpoints: EndpointDoc[] = [
@@ -557,6 +558,56 @@ export default function APIDocs() {
       "matchType": "subdomain"
     }
   ]
+}`
+    },
+    // --- AI Evidence Analysis (premium) ---
+    {
+      id: 'post-evidence-analyze',
+      method: 'POST',
+      path: '/api/v2/evidence/analyze',
+      defaultSamplePath: '/api/v2/evidence/analyze',
+      title: 'Analyze Evidence with AI',
+      category: 'AI Evidence Analysis',
+      requiresAuth: true,
+      description: 'Premium-only. Drop a large raw evidence dump — chat logs, moderator notes, drive links, profile links — and receive a structured case file: every Discord/VRChat identifier classified by role, a catalog of the evidence links, a plain-language ban reason ready for the ban endpoint, and a completeness verdict listing exactly what is missing. Every AI-extracted id/URL is cross-checked against the raw input, so hallucinated identifiers are impossible. Requires a premium API key (any scope) — premium is granted by BeSafe staff. Expect 10–90 seconds per call; rate-limited strictly.',
+      params: [
+        { name: 'x-api-key', type: 'string', location: 'header', required: true, description: 'Premium Developer API Key (any scope)' },
+        { name: 'content', type: 'string', location: 'body', required: false, description: 'The evidence text dump — max 150,000 characters. Required unless links are provided' },
+        { name: 'links', type: 'array', location: 'body', required: false, description: 'Evidence URLs (drive folders, screenshots…) — max 50' },
+        { name: 'context', type: 'string', location: 'body', required: false, description: 'Extra instructions/background for the analyzer' },
+        { name: 'subjectHint', type: 'string', location: 'body', required: false, description: 'Name or id of the primary suspect, if known' }
+      ],
+      sampleBody: { content: "Mod report 12/28: user CoolDude (discord 123456789012345678, vrchat usr_c1644b5b-...) was caught grooming a minor. Evidence in the drive folder. Alt: 987654321098765432", links: ["https://drive.google.com/drive/folders/1abc"], context: "Reported by two independent servers" },
+      responseSchema: `{
+  "success": true,
+  "model": "gemini-2.5-flash",
+  "processingMs": 8300,
+  "analysis": {
+    "complete": true,
+    "missingInfo": [],
+    "reason": "User CoolDude engaged in grooming behavior toward a minor member and rejoined on an alternate account after removal — a critical child-safety violation warranting a permanent network-wide ban.",
+    "summary": "Multiple moderators independently reported grooming behavior; chat exports corroborate.",
+    "offenses": ["grooming", "ban evasion"],
+    "severityRecommendation": "permanent",
+    "confidence": "high",
+    "primarySubject": {
+      "displayName": "CoolDude",
+      "discordId": "123456789012345678",
+      "vrchatUserId": "usr_c1644b5b-..."
+    },
+    "discordAccounts": [
+      { "id": "123456789012345678", "username": "cooldude", "role": "primary", "profileUrl": "https://discord.com/users/123456789012345678" },
+      { "id": "987654321098765432", "username": "", "role": "alt", "profileUrl": "https://discord.com/users/987654321098765432" }
+    ],
+    "vrchatAccounts": [
+      { "id": "usr_c1644b5b-...", "username": "", "role": "primary", "profileUrl": "https://vrchat.com/home/user/usr_c1644b5b-..." }
+    ],
+    "unclassifiedDiscordIds": ["1355489251010846720"],
+    "evidence": [
+      { "url": "https://drive.google.com/drive/folders/1abc", "type": "drive", "description": "Screenshot folder shared by moderators" }
+    ],
+    "counts": { "discordAccounts": 2, "vrchatAccounts": 1, "evidenceLinks": 1, "unclassifiedDiscordIds": 1 }
+  }
 }`
     },
     // --- Custom Banlists ---

@@ -1902,6 +1902,8 @@ const findUserByQuery = sharedFindUserByQuery;
         return res.status(400).json({ error: 'botName is required' });
       }
 
+      const isPremium = req.body?.isPremium === true;
+
       const key = `bs_${cryptoNode.randomBytes(24).toString('hex')}`;
       const doc = await new ApiKey({
         keyHash: hashSecret(key),
@@ -1909,14 +1911,15 @@ const findUserByQuery = sharedFindUserByQuery;
         botName,
         botId,
         ownerEmail: ownerEmail || undefined,
-        scope
+        scope,
+        isPremium
       }).save();
 
       await new Log({
         action: 'API_KEY_ISSUED',
         adminId: req.user?.username || req.user?.id || 'Admin',
         targetId: botId,
-        details: `Staff-issued ${scope} API key for ${botName}${ownerEmail ? ` (${ownerEmail})` : ''}`
+        details: `Staff-issued ${scope} API key for ${botName}${ownerEmail ? ` (${ownerEmail})` : ''}${isPremium ? ' [PREMIUM]' : ''}`
       }).save().catch(() => null);
 
       res.status(201).json({
@@ -1924,6 +1927,7 @@ const findUserByQuery = sharedFindUserByQuery;
         key,
         keyPrefix: doc.keyPrefix,
         scope: doc.scope,
+        isPremium: !!doc.isPremium,
         botName: doc.botName,
         botId: doc.botId,
         id: doc._id,
@@ -1958,6 +1962,33 @@ const findUserByQuery = sharedFindUserByQuery;
       res.json({ success: true, key: obj });
     } catch (e) {
       res.status(500).json({ error: 'Failed to update key scope' });
+    }
+  });
+
+  // Toggle a key's premium flag — admin-only. Premium keys may call the
+  // AI-powered endpoints (evidence analysis); the flag is orthogonal to scope.
+  app.patch('/api/admin/api-keys/:id/premium', authenticateToken, isAdmin, async (req: any, res) => {
+    try {
+      if (typeof req.body?.isPremium !== 'boolean') {
+        return res.status(400).json({ error: 'isPremium must be a boolean' });
+      }
+      const isPremium = req.body.isPremium;
+      const key = await ApiKey.findByIdAndUpdate(req.params.id, { $set: { isPremium } }, { returnDocument: 'after' });
+      if (!key) return res.status(404).json({ error: 'API key not found' });
+
+      await new Log({
+        action: 'API_KEY_PREMIUM_TOGGLED',
+        adminId: req.user?.username || req.user?.id || 'Admin',
+        targetId: key.botId || key._id.toString(),
+        details: `${isPremium ? 'Granted' : 'Revoked'} premium access for API key of ${key.botName}`
+      }).save().catch(() => null);
+
+      const obj: any = key.toObject();
+      delete obj.key;
+      delete obj.keyHash;
+      res.json({ success: true, key: obj });
+    } catch (e) {
+      res.status(500).json({ error: 'Failed to update premium status' });
     }
   });
   app.post('/api/admin/reports/:id/action', authenticateToken, isModOrAdmin, async (req: any, res) => {

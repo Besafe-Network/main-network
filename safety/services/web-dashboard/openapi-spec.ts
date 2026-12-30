@@ -119,11 +119,12 @@ Official clients: [\`besafe.js\`](https://www.npmjs.com/package/besafe.js) (Node
                   properties: {
                     botName: { type: 'string' },
                     scope: { type: 'string', enum: ['read', 'write', 'admin'], description: 'Legacy keys created before scopes existed report write' },
+                    isPremium: { type: 'boolean', description: 'Premium keys may call the AI evidence-analysis endpoints' },
                     keyPrefix: { type: ['string', 'null'] },
                     createdAt: { type: ['string', 'null'], format: 'date-time' },
                   },
                 },
-                example: { botName: 'guardian-bot', scope: 'admin', keyPrefix: 'bs_a1b2c3d4', createdAt: '2026-01-10T12:00:00Z' },
+                example: { botName: 'guardian-bot', scope: 'admin', isPremium: true, keyPrefix: 'bs_a1b2c3d4', createdAt: '2026-01-10T12:00:00Z' },
               },
             },
           },
@@ -1310,6 +1311,69 @@ Matching mirrors enforcement exactly: an exact host or any subdomain of a listed
         },
       },
     },
+    '/api/v2/evidence/analyze': {
+      post: {
+        tags: ['AI Evidence Analysis'],
+        summary: 'Analyze an evidence dump with AI (premium)',
+        description: `Premium-only endpoint. Drop a large body of raw evidence — chat logs, moderator notes, Google Drive links, VRChat profile links, Discord IDs, freeform text — and receive a structured case file:
+
+- every **Discord ID** and **VRChat usr_ id** found, classified by role (primary offender, alt, victim, …)
+- a catalog of the **evidence links** with what each one shows
+- a clear, plain-language **ban reason** ready to use with \`POST /api/v2/bans\`
+- a **completeness verdict** listing exactly what information is still missing
+
+The pipeline is hybrid: Gemini reads the dump for the semantic layer while a deterministic extraction pass guarantees no identifier is missed. Every AI-returned id/URL is cross-checked against the raw input — hallucinated identifiers are impossible by construction.
+
+Requires a **premium** API key (any scope). Premium is granted by BeSafe staff. The network must have Gemini configured in dashboard System Settings — otherwise \`503\` with \`configured: false\`. Rate-limited strictly: every call is a paid AI inference.`,
+        operationId: 'analyzeEvidence',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  content: { type: 'string', description: 'The evidence text dump — chat logs, notes, anything. Max 150,000 characters' },
+                  links: { type: 'array', maxItems: 50, items: { type: 'string' }, description: 'Evidence URLs (drive folders, screenshots, …) — treated as evidence even though the AI cannot open them' },
+                  context: { type: 'string', description: 'Optional extra instructions/background from staff, max 2000 characters' },
+                  subjectHint: { type: 'string', description: 'Optional hint identifying the primary suspect (name or id), max 200 characters' },
+                },
+                description: 'Provide content and/or links — at least one is required',
+              },
+              example: {
+                content: 'Mod report 2026-12-28: user CoolDude (discord 123456789012345678, vrchat https://vrchat.com/home/user/usr_c1644b5b-3dca-42ab-9f23-b8a5a6b7c8d9) was caught grooming a 14yo in our server, see drive folder. Alt account 987654321098765432 was used to rejoin after the kick...',
+                links: ['https://drive.google.com/drive/folders/1abc evidence screenshots'],
+                context: 'Reported by two separate server moderators',
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Structured analysis result',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    success: { type: 'boolean' },
+                    model: { type: 'string', description: 'The Gemini model that produced the analysis' },
+                    processingMs: { type: 'integer' },
+                    analysis: { $ref: '#/components/schemas/EvidenceAnalysis' },
+                  },
+                },
+              },
+            },
+          },
+          '400': RESPONSES.badRequest,
+          '401': RESPONSES.unauthorized,
+          '403': { description: 'Key is not premium — contact BeSafe staff to upgrade', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+          '429': RESPONSES.rateLimited,
+          '502': { description: 'Gemini upstream failure', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+          '503': { description: 'Gemini not configured on this network, or the model is temporarily overloaded', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+        },
+      },
+    },
   },
   components: {
     securitySchemes: {
@@ -1338,6 +1402,75 @@ Matching mirrors enforcement exactly: an exact host or any subdomain of a listed
           reason: { type: ['string', 'null'], description: 'Blocklist entry audit reason' },
           since: { type: ['string', 'null'], format: 'date-time', description: 'When the domain was blocklisted' },
           error: { type: 'string', description: 'Present when no hostname could be extracted from the entry' },
+        },
+      },
+      EvidenceAnalysis: {
+        type: 'object',
+        properties: {
+          complete: { type: 'boolean', description: 'True only when an offender identifier, evidence, and a coherent offense picture are all present' },
+          missingInfo: { type: 'array', items: { type: 'string' }, description: 'Exactly what is missing for a complete case' },
+          reason: { type: 'string', description: 'Plain-language ban reason — ready for POST /api/v2/bans' },
+          summary: { type: 'string', description: 'Staff-facing summary of what the evidence shows' },
+          offenses: { type: 'array', items: { type: 'string' } },
+          severityRecommendation: { type: 'string', enum: ['permanent', 'temporary', 'watch', 'insufficient-evidence'] },
+          confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+          primarySubject: {
+            type: 'object',
+            properties: {
+              displayName: { type: 'string' },
+              discordId: { type: 'string', description: 'Empty when no Discord id was found for the offender' },
+              vrchatUserId: { type: 'string', description: 'Empty when no VRChat id was found for the offender' },
+            },
+          },
+          discordAccounts: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                username: { type: 'string' },
+                role: { type: 'string', enum: ['primary', 'alt', 'associate', 'victim', 'witness', 'unknown'] },
+                profileUrl: { type: 'string' },
+              },
+            },
+          },
+          vrchatAccounts: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                username: { type: 'string' },
+                role: { type: 'string', enum: ['primary', 'alt', 'associate', 'victim', 'witness', 'unknown'] },
+                profileUrl: { type: 'string' },
+              },
+            },
+          },
+          unclassifiedDiscordIds: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Snowflakes found in the dump that the AI did not classify as user accounts — chat-log exports are full of message/channel ids. Listed for transparency so no id is silently dropped, but NOT offender accounts.',
+          },
+          evidence: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                url: { type: 'string' },
+                type: { type: 'string', enum: ['drive', 'image', 'video', 'document', 'screenshot', 'chat-log', 'profile', 'other'] },
+                description: { type: 'string' },
+              },
+            },
+          },
+          counts: {
+            type: 'object',
+            properties: {
+              discordAccounts: { type: 'integer' },
+              vrchatAccounts: { type: 'integer' },
+              evidenceLinks: { type: 'integer' },
+              unclassifiedDiscordIds: { type: 'integer' },
+            },
+          },
         },
       },
       UserProfile: {
