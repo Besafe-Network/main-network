@@ -193,6 +193,51 @@ function googleDocId(url: string): { id: string; kind: 'document' | 'spreadsheet
   return m ? { id: m[2], kind: m[1].toLowerCase() as any } : null;
 }
 
+function driveFileId(url: string): string | null {
+  const m = url.match(/drive\.google\.com\/file\/d\/([\w-]{10,})/i)
+    || url.match(/drive\.google\.com\/(?:uc|open)\?[^&]*(?:&[^#]*)?id=([\w-]{10,})/i)
+    || url.match(/drive\.google\.com\/uc\?export=download&id=([\w-]{10,})/i);
+  return m ? m[1] : null;
+}
+
+/**
+ * Individual Drive file: try the direct-download endpoint — works for
+ * publicly shared images, text files, and small documents. Private files get
+ * an HTML login interstitial, detected and reported honestly.
+ */
+async function fetchDriveFile(url: string, fileId: string): Promise<FetchedLinkContent> {
+  const downloadUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`;
+  try {
+    const res = await fetchValidated(downloadUrl);
+    if (/^image\/(png|jpe?g|webp|gif)/.test(res.contentType) && res.buffer.length) {
+      return {
+        url,
+        ok: true,
+        kind: 'image',
+        imageBase64: res.buffer.toString('base64'),
+        imageMimeType: res.contentType.split(';')[0],
+        note: `Drive image fetched (${(res.buffer.length / 1024).toFixed(0)} KB) — passed to AI for visual analysis`,
+      };
+    }
+    const body = res.buffer.toString('utf8');
+    if (/^\s*<!doctype html/i.test(body) || /^\s*<html/i.test(body)) {
+      if (/sign in|accounts\.google|ServiceLogin/i.test(body)) {
+        return { url, ok: false, kind: 'none', note: 'Drive file is not publicly shared — ask the reporter to set link sharing to "anyone with the link"' };
+      }
+      // Google Docs-native files can't be binary-downloaded — try the docs export path
+      const asDoc = await fetchGoogleDoc(url, { id: fileId, kind: 'document' });
+      if (asDoc.ok) return { ...asDoc, note: 'Drive document exported as text' };
+      return { url, ok: false, kind: 'none', note: 'Drive file preview only — binary content not publicly downloadable' };
+    }
+    if (/text\/|application\/(json|xml|csv)/.test(res.contentType) || res.contentType === '') {
+      return { url, ok: true, kind: 'text', text: cap(body), note: 'Drive text file downloaded' };
+    }
+    return { url, ok: false, kind: 'none', note: `Drive file type not extractable (${res.contentType.split(';')[0] || 'binary'})` };
+  } catch (e: any) {
+    return { url, ok: false, kind: 'none', note: `Drive file: ${String(e?.message || e).slice(0, 120)}` };
+  }
+}
+
 function cap(text: string): string {
   return text.length > TEXT_CHARS_PER_LINK ? `${text.slice(0, TEXT_CHARS_PER_LINK)}\n[...truncated]` : text;
 }
@@ -246,6 +291,8 @@ export async function fetchLinkContent(url: string): Promise<FetchedLinkContent>
     if (folderId) return await fetchDriveFolder(url, folderId);
     const gdoc = googleDocId(url);
     if (gdoc) return await fetchGoogleDoc(url, gdoc);
+    const fileId = driveFileId(url);
+    if (fileId) return await fetchDriveFile(url, fileId);
 
     const res = await fetchValidated(url);
     if (res.status === 401 || res.status === 403) {
