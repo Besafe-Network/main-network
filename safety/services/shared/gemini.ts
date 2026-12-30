@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { fetchSystemConfigCached } from './system-config-cache';
+import { fetchEvidenceLinks, LinkFetchSummary } from './link-fetcher';
 
 // ---------------------------------------------------------------------------
 // Gemini AI evidence analysis — powers the premium /api/v2/evidence endpoints.
@@ -140,13 +141,22 @@ Critical rules:
 - NEVER invent, guess, or reconstruct IDs or URLs. Only output identifiers and links that appear literally in the input. If unsure, omit.
 - Discord IDs are 15-25 digit numbers. Not every long number is a Discord ID — message IDs and other numbers exist; use context.
 - VRChat ids start with usr_ followed by hex characters and dashes. vrchat.com/home/user/<usr_...> links contain them.
-- Treat drive/cloud links as evidence even though you cannot open them — infer content type only from surrounding text, and say so in the description.
+- Evidence links are often OPENED for you — their extracted text content appears in appendix sections, and images are attached directly for visual analysis. Use them as first-class evidence. When an appendix says a link could not be opened (private, expired, login-required), say so in the evidence description and missingInfo.
+- Screenshots/images attached to the request are evidence: read them, transcribe relevant chat content, ids and usernames visible in them.
 - When the dump is about multiple offenders, pick the most evidenced one as primary and list the others as associates.
 - Be factual and neutral. No accusations beyond what the evidence supports — reflect uncertainty in confidence and missingInfo.`;
 
 export interface GeminiAnalysisResult {
   analysis: any;
   model: string;
+  linkFetch: {
+    opened: number;
+    images: number;
+    failed: number;
+    notes: Array<{ url: string; ok: boolean; note: string }>;
+  };
+  /** Concatenated fetched text — validation input for mergeAnalysis */
+  linkFetchTexts: string;
 }
 
 function errMsg(e: any): string {
@@ -179,22 +189,49 @@ export async function analyzeEvidenceWithGemini(params: {
   }
   const model = String(config?.geminiModel || '').trim() || 'gemini-2.5-flash';
 
+  // Open the evidence links — input links first, then URLs found inside the
+  // dump itself. Text content is inlined as appendixes; images are attached
+  // directly as multimodal input so the AI reads screenshots instead of
+  // guessing what they show.
+  const urlsInContent = extractIdentifiers(params.content).urls;
+  const fetchQueue = [...params.links, ...urlsInContent.filter((u) => !params.links.includes(u))];
+  const linkFetch: LinkFetchSummary = await fetchEvidenceLinks(fetchQueue, { maxLinks: 10, maxImages: 6 });
+
+  const appendixes: string[] = [];
+  const imageParts: any[] = [];
+  for (const result of linkFetch.results) {
+    if (result.kind === 'image' && result.imageBase64 && result.imageMimeType) {
+      imageParts.push({ inlineData: { mimeType: result.imageMimeType, data: result.imageBase64 } });
+      appendixes.push(`IMAGE EVIDENCE ATTACHED: ${result.url} — the image content itself is attached to this request as visual input; read/transcribe it.`);
+    } else if ((result.kind === 'text' || result.kind === 'inventory') && result.text) {
+      appendixes.push(`===== BEGIN FETCHED CONTENT: ${result.url} =====\n${result.text}\n===== END FETCHED CONTENT: ${result.url} =====`);
+    } else {
+      appendixes.push(`LINK COULD NOT BE OPENED: ${result.url} — ${result.note}`);
+    }
+  }
+
   const userPrompt = [
     'Analyze the following evidence dump and produce the structured extraction.',
     params.subjectHint ? `\nSTAFF HINT — the primary suspect is believed to be: ${params.subjectHint}` : '',
     params.context ? `\nADDITIONAL CONTEXT FROM STAFF:\n${params.context}` : '',
-    params.links.length ? `\nEVIDENCE LINKS PROVIDED (treat every one as evidence even though you cannot open them):\n${params.links.map((l) => `- ${l}`).join('\n')}` : '',
+    params.links.length ? `\nEVIDENCE LINKS PROVIDED:\n${params.links.map((l) => `- ${l}`).join('\n')}` : '',
+    appendixes.length ? `\nFETCHED LINK CONTENTS — opened server-side for you:\n${appendixes.join('\n\n')}` : '',
     '\n===== BEGIN EVIDENCE DUMP =====',
     params.content,
     '===== END EVIDENCE DUMP =====',
   ].filter(Boolean).join('\n');
+
+  // Multimodal input: the text prompt plus one inline part per evidence image.
+  const contents: any = imageParts.length
+    ? [{ text: userPrompt }, ...imageParts]
+    : userPrompt;
 
   const ai = new GoogleGenAI({ apiKey });
   let response: any;
   try {
     response = await ai.models.generateContent({
       model,
-      contents: userPrompt,
+      contents,
       config: {
         systemInstruction: SYSTEM_INSTRUCTION,
         responseMimeType: 'application/json',
@@ -228,7 +265,23 @@ export async function analyzeEvidenceWithGemini(params: {
     throw err;
   }
 
-  return { analysis: parsed, model };
+  return {
+    analysis: parsed,
+    model,
+    linkFetch: {
+      opened: linkFetch.openedCount,
+      images: linkFetch.imageCount,
+      failed: linkFetch.failedCount,
+      notes: linkFetch.results.map((r) => ({ url: r.url, ok: r.ok, note: r.note })),
+    },
+    // Concatenated text extracted from opened links — callers pass this to
+    // mergeAnalysis so identifiers discovered inside documents validate.
+    linkFetchTexts: linkFetch.results
+      .filter((r) => (r.kind === 'text' || r.kind === 'inventory') && r.text)
+      .map((r) => r.text)
+      .join('\n')
+      .slice(0, 200000),
+  };
 }
 
 /**
@@ -236,9 +289,13 @@ export async function analyzeEvidenceWithGemini(params: {
  * Every id/URL the AI returned is cross-checked against the raw source text —
  * hallucinated identifiers are dropped, and ids the AI missed are added back
  * with role 'unknown'. The result is safe to action mechanically.
+ *
+ * `fetchedContent` is the text extracted from opened evidence links: it is
+ * deterministic ground truth exactly like the dump itself, so ids and URLs
+ * discovered *inside* a shared Google Doc or chat log validate against it.
  */
-export function mergeAnalysis(aiResult: any, sourceText: string, inputLinks: string[]) {
-  const source = `${sourceText}\n${inputLinks.join('\n')}`;
+export function mergeAnalysis(aiResult: any, sourceText: string, inputLinks: string[], fetchedContent = '') {
+  const source = `${sourceText}\n${inputLinks.join('\n')}\n${fetchedContent}`;
   const truth = extractIdentifiers(source);
   const inSource = (id: string) => id && source.includes(id);
 

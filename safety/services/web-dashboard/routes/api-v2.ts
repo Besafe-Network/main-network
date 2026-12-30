@@ -1589,7 +1589,10 @@ export function registerApiV2Routes(app: express.Express, context: any) {
         return res.status(status).json({ error: e?.message || 'AI analysis failed — try again later.' });
       }
 
-      const analysis = mergeAnalysis(geminiResult.analysis, content, links);
+      // Fetched link contents are ground truth too — ids and URLs discovered
+      // inside shared documents must validate, or indexing links would be
+      // pointless (everything found in them would be dropped as unverifiable).
+      const analysis = mergeAnalysis(geminiResult.analysis, content, links, geminiResult.linkFetchTexts || '');
 
       await new Log({
         action: 'API_EVIDENCE_ANALYSIS',
@@ -1602,6 +1605,7 @@ export function registerApiV2Routes(app: express.Express, context: any) {
         success: true,
         analysis,
         model: geminiResult.model,
+        linkFetch: geminiResult.linkFetch,
         processingMs: Date.now() - startedAt
       });
     } catch (e: any) {

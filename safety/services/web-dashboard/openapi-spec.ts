@@ -1322,7 +1322,9 @@ Matching mirrors enforcement exactly: an exact host or any subdomain of a listed
 - a clear, plain-language **ban reason** ready to use with \`POST /api/v2/bans\`
 - a **completeness verdict** listing exactly what information is still missing
 
-The pipeline is hybrid: Gemini reads the dump for the semantic layer while a deterministic extraction pass guarantees no identifier is missed. Every AI-returned id/URL is cross-checked against the raw input — hallucinated identifiers are impossible by construction.
+**Evidence links are opened server-side and indexed**: Google Drive folders are listed, Google Docs/Sheets are exported to text, web pages are stripped to readable text, and images are passed to the AI as visual input it can actually read. Identifiers discovered *inside* opened documents validate exactly like the dump itself. The \`linkFetch\` response field reports per-link outcomes — links that are private, expired, or unsupported are called out honestly in \`missingInfo\`.
+
+The pipeline is hybrid: Gemini reads the dump for the semantic layer while a deterministic extraction pass guarantees no identifier is missed. Every AI-returned id/URL is cross-checked against the raw input (including fetched link contents) — hallucinated identifiers are impossible by construction.
 
 Requires a **premium** API key (any scope). Premium is granted by BeSafe staff. The network must have Gemini configured in dashboard System Settings — otherwise \`503\` with \`configured: false\`. Rate-limited strictly: every call is a paid AI inference.`,
         operationId: 'analyzeEvidence',
@@ -1334,7 +1336,7 @@ Requires a **premium** API key (any scope). Premium is granted by BeSafe staff. 
                 type: 'object',
                 properties: {
                   content: { type: 'string', description: 'The evidence text dump — chat logs, notes, anything. Max 150,000 characters' },
-                  links: { type: 'array', maxItems: 50, items: { type: 'string' }, description: 'Evidence URLs (drive folders, screenshots, …) — treated as evidence even though the AI cannot open them' },
+                  links: { type: 'array', maxItems: 50, items: { type: 'string' }, description: 'Evidence URLs (drive folders, screenshots, …) — the first ~10 are opened server-side and their contents indexed: drive folders listed, docs exported, images visually analyzed' },
                   context: { type: 'string', description: 'Optional extra instructions/background from staff, max 2000 characters' },
                   subjectHint: { type: 'string', description: 'Optional hint identifying the primary suspect (name or id), max 200 characters' },
                 },
@@ -1359,6 +1361,26 @@ Requires a **premium** API key (any scope). Premium is granted by BeSafe staff. 
                     success: { type: 'boolean' },
                     model: { type: 'string', description: 'The Gemini model that produced the analysis' },
                     processingMs: { type: 'integer' },
+                    linkFetch: {
+                      type: 'object',
+                      description: 'Server-side link indexing outcomes — which evidence URLs were opened and read',
+                      properties: {
+                        opened: { type: 'integer' },
+                        images: { type: 'integer', description: 'Images passed to the AI as visual input' },
+                        failed: { type: 'integer' },
+                        notes: {
+                          type: 'array',
+                          items: {
+                            type: 'object',
+                            properties: {
+                              url: { type: 'string' },
+                              ok: { type: 'boolean' },
+                              note: { type: 'string', description: 'What happened — e.g. "Google document exported as txt" or the failure reason' },
+                            },
+                          },
+                        },
+                      },
+                    },
                     analysis: { $ref: '#/components/schemas/EvidenceAnalysis' },
                   },
                 },

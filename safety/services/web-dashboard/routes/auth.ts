@@ -738,6 +738,7 @@ export function registerAuthRoutes(app: express.Express, context: any) {
       disableAgeVerifyCommand: false,
       geminiApiKey: '',
       geminiModel: 'gemini-2.5-flash',
+      discordPremiumSkuId: '',
       discordBotStatus: 'online',
       discordBotActivityType: 'CUSTOM',
       discordBotActivityText: 'Keeping you safe with love ❤️',
@@ -770,6 +771,7 @@ export function registerAuthRoutes(app: express.Express, context: any) {
       disableAgeVerifyCommand,
       geminiApiKey,
       geminiModel,
+      discordPremiumSkuId,
       discordBotStatus,
       discordBotActivityType,
       discordBotActivityText,
@@ -874,6 +876,9 @@ export function registerAuthRoutes(app: express.Express, context: any) {
     }
     if (typeof geminiModel === 'string' && geminiModel.trim()) {
       updatePayload.geminiModel = geminiModel.trim().slice(0, 100);
+    }
+    if (typeof discordPremiumSkuId === 'string') {
+      updatePayload.discordPremiumSkuId = discordPremiumSkuId.trim().slice(0, 64);
     }
     const validBotStatuses = ['online', 'idle', 'dnd', 'invisible'];
     const validActivityTypes = ['PLAYING', 'STREAMING', 'LISTENING', 'WATCHING', 'COMPETING', 'CUSTOM'];

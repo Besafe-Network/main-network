@@ -483,6 +483,7 @@ export default function Dashboard() {
   const [geminiApiKey, setGeminiApiKey] = useState('');
   const [geminiModel, setGeminiModel] = useState('gemini-2.5-flash');
   const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [discordPremiumSkuId, setDiscordPremiumSkuId] = useState('');
   const [testEmailRecipient, setTestEmailRecipient] = useState('');
   const [isTestingSmtp, setIsTestingSmtp] = useState(false);
   const [smtpTestFeedback, setSmtpTestFeedback] = useState<{
@@ -1023,6 +1024,7 @@ export default function Dashboard() {
             setDisableAgeVerifyCommand(Boolean(config.disableAgeVerifyCommand));
             setGeminiApiKey(config.geminiApiKey || '');
             setGeminiModel(config.geminiModel || 'gemini-2.5-flash');
+            setDiscordPremiumSkuId(config.discordPremiumSkuId || '');
             setDiscordBotStatus(config.discordBotStatus || 'online');
             setDiscordBotActivityType(config.discordBotActivityType || 'CUSTOM');
             setDiscordBotActivityText(config.discordBotActivityText || 'Keeping you safe with love ❤️');
@@ -1083,6 +1085,7 @@ export default function Dashboard() {
           disableAgeVerifyCommand,
           geminiApiKey,
           geminiModel,
+          discordPremiumSkuId,
           discordBotStatus,
           discordBotActivityType,
           discordBotActivityText,
@@ -7735,6 +7738,20 @@ export default function Dashboard() {
                     />
                     <p className="text-[10px] font-mono text-zinc-400 mt-1">Flash models are fast and cheap; Pro models analyze more carefully but cost more per call.</p>
                   </div>
+                </div>
+
+                <div className="border-t border-zinc-100 pt-4">
+                  <label className="block text-[10px] font-mono font-black uppercase opacity-65 mb-1">Discord Premium SKU ID — /ai-report monetization</label>
+                  <input
+                    type="text"
+                    value={discordPremiumSkuId}
+                    onChange={(e) => setDiscordPremiumSkuId(e.target.value)}
+                    placeholder="e.g. 1323456789012345678"
+                    className="w-full bg-zinc-50 border border-zinc-300 rounded-xl p-3 text-xs font-mono focus:outline-none focus:border-indigo-500 focus:bg-white"
+                  />
+                  <p className="text-[10px] font-mono text-zinc-400 mt-1 leading-relaxed">
+                    The user-subscription SKU from Discord Developer Portal → Premium Apps → Manage SKUs. Users with an active subscription to this SKU unlock the <span className="font-bold text-zinc-600">/ai-report</span> command (AI-powered evidence analysis + instant report filing, including drive/doc link indexing). Empty disables the command for everyone.
+                  </p>
                 </div>
 
                 <button

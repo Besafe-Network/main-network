@@ -296,6 +296,10 @@ export const systemConfigSchema = new mongoose.Schema({
   // be overridden as Google retires model generations.
   geminiApiKey: { type: String, default: "" },
   geminiModel: { type: String, default: "gemini-2.5-flash" },
+  // Discord monetization — the SKU (user subscription) that unlocks premium
+  // in-Discord AI features like /ai-report. From the Discord Developer Portal
+  // → Premium Apps → Manage SKUs. Empty disables the premium commands.
+  discordPremiumSkuId: { type: String, default: "" },
   discordBotStatus: { type: String, enum: ['online', 'idle', 'dnd', 'invisible'], default: 'online' },
   discordBotActivityType: { type: String, default: 'CUSTOM' },
   discordBotActivityText: { type: String, default: 'Keeping you safe with love ❤️' },

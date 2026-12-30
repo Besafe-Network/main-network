@@ -39,6 +39,8 @@ import { applyDiscordLink, buildTransparentBanDM, calculateDynamicTrustIndex, is
 import { generateCodeFromAlphabet } from '../shared/crypto-utils';
 import { registerGuildSecurityFeatures, startSecurityDigestScheduler, recordSecurityEvent } from './guild-security';
 import { fetchCustomBanlistCached } from '../shared/custom-banlist-cache';
+import { analyzeEvidenceWithGemini, mergeAnalysis, extractIdentifiers } from '../shared/gemini';
+import { fetchSystemConfigCached } from '../shared/system-config-cache';
 
 function getAppBaseUrl(): string {
   const raw = process.env.APP_URL || process.env.HOST || 'https://besafe.network';
@@ -916,7 +918,14 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
       .addUserOption(option => option.setName('target').setDescription('User to report (optional)').setRequired(false))
       .setIntegrationTypes([0, 1])
       .setContexts([0, 1, 2]),
-    
+
+    new SlashCommandBuilder()
+      .setName('ai-report')
+      .setDescription('Premium: file a safety report with AI evidence analysis — opens drive/doc links, reads screenshots')
+      .addUserOption(option => option.setName('target').setDescription('User you are reporting (optional)').setRequired(false))
+      .setIntegrationTypes([0, 1])
+      .setContexts([0, 1, 2]),
+
     new SlashCommandBuilder()
       .setName('check')
       .setDescription('Check global ban status, reputation, VRChat links, or Ban Case #')
@@ -1033,6 +1042,18 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
 
     new ContextMenuCommandBuilder()
       .setName('Report Message')
+      .setType(ApplicationCommandType.Message)
+      .setIntegrationTypes([0, 1])
+      .setContexts([0, 1, 2]),
+
+    new ContextMenuCommandBuilder()
+      .setName('AI Report User')
+      .setType(ApplicationCommandType.User)
+      .setIntegrationTypes([0, 1])
+      .setContexts([0, 1, 2]),
+
+    new ContextMenuCommandBuilder()
+      .setName('AI Report Message')
       .setType(ApplicationCommandType.Message)
       .setIntegrationTypes([0, 1])
       .setContexts([0, 1, 2]),
@@ -1837,6 +1858,119 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
     }
   }
 
+  // --- /ai-report — premium AI evidence reporting -------------------------
+  // Monetized through a Discord user-subscription SKU configured in dashboard
+  // System Settings. Entitlements arrive on the interaction itself for
+  // monetized apps; dashboard staff linked to the invoking account bypass the
+  // gate so support and QA never pay to test. Every invocation is a paid
+  // Gemini inference, so a per-user cooldown applies even for subscribers.
+  const aiReportCooldowns = new Map<string, number>();
+  const AI_REPORT_COOLDOWN_MS = 10 * 60 * 1000;
+
+  async function checkAiReportAccess(userId: string): Promise<{ allowed: boolean; reason: 'ok' | 'staff' | 'not-configured' | 'no-entitlement' | 'cooldown'; retryAfterMs?: number }> {
+    const cfg = await fetchSystemConfigCached().catch(() => null);
+    const skuId = String((cfg as any)?.discordPremiumSkuId || '').trim();
+    if (!skuId) return { allowed: false, reason: 'not-configured' };
+
+    const staff = await Admin.findOne({
+      role: { $in: ['admin', 'moderator'] },
+      $or: [{ discordId: userId }, { 'discordAlts.discordId': userId }],
+    }).lean().catch(() => null);
+    if (staff) return { allowed: true, reason: 'staff' };
+
+    return { allowed: false, reason: 'no-entitlement' };
+  }
+
+  function hasActiveSkuEntitlement(interaction: any, skuId: string): boolean {
+    try {
+      const entitlements = interaction.entitlements;
+      if (!entitlements) return false;
+      for (const entitlement of entitlements.values()) {
+        if ((entitlement as any)?.skuId === skuId) return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  async function gateAiReport(interaction: any): Promise<boolean> {
+    const cfg = await fetchSystemConfigCached().catch(() => null);
+    const skuId = String((cfg as any)?.discordPremiumSkuId || '').trim();
+    if (!skuId) {
+      await interaction.reply({
+        content: '❌ **AI reports are not available yet** — the network has not configured premium monetization. Use `/report` to file a standard report instead.',
+        ephemeral: true,
+      }).catch(() => null);
+      return false;
+    }
+
+    const access = await checkAiReportAccess(interaction.user.id);
+    if (access.allowed) return true;
+    if (hasActiveSkuEntitlement(interaction, skuId)) return true;
+
+    await interaction.reply({
+      content: `💎 **AI-powered reporting is a premium feature.**\n\nSubscribe to **BeSafe Personal** to file reports with AI evidence analysis — the AI reads your entire evidence dump, opens drive/doc links, transcribes screenshots, extracts every Discord/VRChat identifier, and files a complete structured case for staff review.\n\nStandard reporting stays free forever via \`/report\`.`,
+      ephemeral: true,
+    }).catch(() => null);
+    return false;
+  }
+
+  function buildAiReportModal({ subjectValue = '', evidencePrefill = '', sourceTag = '' }: { subjectValue?: string; evidencePrefill?: string; sourceTag?: string }) {
+    const modal = new ModalBuilder()
+      .setCustomId(`ai_report_modal:${sourceTag}`)
+      .setTitle('AI Evidence Report');
+
+    const subjectInput = new TextInputBuilder()
+      .setCustomId('subject')
+      .setLabel('Who are you reporting? (name/id/empty)')
+      .setStyle(TextInputStyle.Short)
+      .setRequired(false)
+      .setMaxLength(200)
+      .setPlaceholder('Username, Discord ID, VRChat usr_ id — or leave empty');
+    if (subjectValue) subjectInput.setValue(subjectValue.slice(0, 200));
+
+    const evidenceInput = new TextInputBuilder()
+      .setCustomId('evidence')
+      .setLabel('Evidence dump — paste everything you have')
+      .setStyle(TextInputStyle.Paragraph)
+      .setRequired(true)
+      .setMaxLength(4000)
+      .setPlaceholder('Chat logs, notes, descriptions, ids — the messier the better');
+    if (evidencePrefill) evidenceInput.setValue(evidencePrefill.slice(0, 4000));
+
+    const linksInput = new TextInputBuilder()
+      .setCustomId('links')
+      .setLabel('Evidence links (drive, docs, screenshots)')
+      .setStyle(TextInputStyle.Paragraph)
+      .setRequired(false)
+      .setMaxLength(1000)
+      .setPlaceholder('One per line — Google Drive/Docs links are opened and indexed automatically');
+
+    const contextInput = new TextInputBuilder()
+      .setCustomId('context')
+      .setLabel('What happened? (short description)')
+      .setStyle(TextInputStyle.Paragraph)
+      .setRequired(false)
+      .setMaxLength(1000)
+      .setPlaceholder('Brief summary of the incident in your own words');
+
+    const emailInput = new TextInputBuilder()
+      .setCustomId('email')
+      .setLabel('Your email for case updates (optional)')
+      .setStyle(TextInputStyle.Short)
+      .setRequired(false)
+      .setMaxLength(120)
+      .setPlaceholder('name@example.com');
+
+    modal.addComponents(
+      new ActionRowBuilder<TextInputBuilder>().addComponents(subjectInput),
+      new ActionRowBuilder<TextInputBuilder>().addComponents(evidenceInput),
+      new ActionRowBuilder<TextInputBuilder>().addComponents(linksInput),
+      new ActionRowBuilder<TextInputBuilder>().addComponents(contextInput),
+      new ActionRowBuilder<TextInputBuilder>().addComponents(emailInput)
+    );
+    return modal;
+  }
+
   function attachDiscordBotHandlers(targetClient: Client) {
     registerGuildSecurityFeatures(targetClient, {
       mainClient: client,
@@ -1919,6 +2053,14 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
         } catch (e) {
           console.error('Failed to reply in report command', e);
         }
+      }
+
+      if (commandName === 'ai-report') {
+        if (!(await gateAiReport(interaction))) return;
+        const target = options.getUser('target');
+        const subjectValue = target ? `${target.tag || target.username} (${target.id})` : '';
+        const modal = buildAiReportModal({ subjectValue, sourceTag: 'slash' });
+        await interaction.showModal(modal);
       }
 
       if (commandName === 'check') {
@@ -3321,6 +3463,13 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
         await interaction.showModal(modal);
       }
 
+      if (commandName === 'AI Report User') {
+        if (!(await gateAiReport(interaction))) return;
+        const subjectValue = `${targetUser.tag || targetUser.username} (${targetUser.id})`;
+        const modal = buildAiReportModal({ subjectValue, sourceTag: 'userctx' });
+        await interaction.showModal(modal);
+      }
+
       if (commandName === 'Warn User') {
         const modal = new ModalBuilder()
           .setCustomId(`warn_modal:${targetUser.id}`)
@@ -3408,12 +3557,216 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
 
         await interaction.showModal(modal);
       }
+
+      if (commandName === 'AI Report Message') {
+        if (!(await gateAiReport(interaction))) return;
+        const author = targetMessage.author;
+        const subjectValue = `${author.tag || author.username} (${author.id})`;
+        // The reported message itself is the seed of the evidence dump —
+        // content, author id, and a link back to it. The reporter adds the rest.
+        const prefillParts = [
+          `REPORTED MESSAGE by ${author.tag || author.username} (${author.id}):`,
+          targetMessage.content ? targetMessage.content.slice(0, 2800) : '(no text content)',
+          `Message: ${targetMessage.url}`,
+        ];
+        if (targetMessage.attachments?.size) {
+          prefillParts.push('Attachments: ' + targetMessage.attachments.map((a: any) => a.url).join(' '));
+        }
+        const modal = buildAiReportModal({
+          subjectValue,
+          evidencePrefill: prefillParts.join('\n'),
+          sourceTag: 'msgctx',
+        });
+        await interaction.showModal(modal);
+      }
     }
 
     // Handle Modal Submissions
     if (interaction.isModalSubmit()) {
       const { customId, fields } = interaction;
       const [modalType, targetUserId] = customId.split(':');
+
+      if (modalType === 'ai_report_modal') {
+        // Cost control: one paid inference per user per cooldown window.
+        // Checked again here (not just at command invocation) because the
+        // modal submit is what actually burns the Gemini call. Staff bypass
+        // the cooldown — QA and support need repeat runs.
+        const isStaff = await Admin.findOne({
+          role: { $in: ['admin', 'moderator'] },
+          $or: [{ discordId: interaction.user.id }, { 'discordAlts.discordId': interaction.user.id }],
+        }).lean().catch(() => null);
+        const lastUse = aiReportCooldowns.get(interaction.user.id) || 0;
+        const cooldownRemaining = AI_REPORT_COOLDOWN_MS - (Date.now() - lastUse);
+        if (!isStaff && cooldownRemaining > 0) {
+          const minutes = Math.ceil(cooldownRemaining / 60000);
+          return interaction.reply({
+            content: `⏳ **AI analysis cooldown** — you can file another AI report in ~${minutes} minute${minutes === 1 ? '' : 's'}. Standard reporting via \`/report\` is always available.`,
+            ephemeral: true,
+          }).catch(() => null);
+        }
+
+        await interaction.deferReply({ ephemeral: true });
+
+        const subjectField = (fields.getTextInputValue('subject') || '').trim().slice(0, 200);
+        const evidenceText = (fields.getTextInputValue('evidence') || '').trim();
+        const rawLinks = (fields.getTextInputValue('links') || '').trim();
+        const userContext = (fields.getTextInputValue('context') || '').trim();
+        let rawEmail = '';
+        try { rawEmail = fields.getTextInputValue('email') || ''; } catch (e) {}
+
+        if (!evidenceText && !rawLinks) {
+          return interaction.editReply({ content: '❌ No evidence provided — paste chat logs, descriptions, or evidence links.' }).catch(() => null);
+        }
+
+        const links: string[] = [];
+        for (const token of rawLinks.split(/[\s,]+/)) {
+          const url = token.trim();
+          if (/^https?:\/\//i.test(url) && !links.includes(url)) links.push(url.slice(0, 500));
+          if (links.length >= 10) break;
+        }
+
+        aiReportCooldowns.set(interaction.user.id, Date.now());
+        const analysisStartedAt = Date.now();
+
+        let geminiResult: any;
+        try {
+          geminiResult = await analyzeEvidenceWithGemini({
+            content: evidenceText,
+            links,
+            context: userContext,
+            subjectHint: subjectField,
+          });
+        } catch (e: any) {
+          // Refund the cooldown on infrastructure failure — the user got nothing.
+          aiReportCooldowns.delete(interaction.user.id);
+          if (e?.code === 'not-configured') {
+            return interaction.editReply({ content: '❌ AI analysis is not configured on the network right now. Staff have been made aware — please use `/report` meanwhile.' }).catch(() => null);
+          }
+          return interaction.editReply({ content: `❌ AI analysis failed — ${e?.transient ? 'the AI is temporarily overloaded, try again in a few minutes' : 'upstream error'}. Your cooldown was reset. You can still file a standard report with \`/report\`.` }).catch(() => null);
+        }
+
+        const analysis = mergeAnalysis(geminiResult.analysis, evidenceText, links, geminiResult.linkFetchTexts || '');
+
+        // Resolve the offender identifier — without one the report cannot be
+        // routed, so refuse honestly instead of filing a useless ticket.
+        const subjectIds = extractIdentifiers(subjectField);
+        const targetId = analysis.primarySubject.discordId
+          || analysis.primarySubject.vrchatUserId
+          || subjectIds.discordIds[0]
+          || subjectIds.vrchatUserIds[0]
+          || '';
+
+        if (!targetId) {
+          aiReportCooldowns.delete(interaction.user.id);
+          const missing = analysis.missingInfo.length
+            ? `\n\n**What's missing:**\n${analysis.missingInfo.slice(0, 4).map((m: string) => `• ${m}`).join('\n')}`
+            : '';
+          return interaction.editReply({
+            content: `❌ **The AI could not identify who you are reporting.** Add the offender's Discord ID or VRChat \`usr_\` id to the evidence or the subject field — right-click their profile → Copy User ID.${missing}\n\nYour cooldown was reset.`,
+          }).catch(() => null);
+        }
+
+        const targetDisplay = analysis.primarySubject.displayName || subjectField || targetId;
+        const reporterTag = interaction.user.tag || interaction.user.username;
+        const reporterUserId = interaction.user.id;
+        const reporterEmail = rawEmail.trim() || `${interaction.user.username}@discord.user`;
+
+        const evidenceLinks = (analysis.evidence || []).map((e: any) => e.url).filter(Boolean).slice(0, 20);
+        const fallbackReason = userContext || evidenceText.slice(0, 300);
+        const reportReason = (analysis.reason || fallbackReason).slice(0, 1500);
+
+        // The full AI case file + raw dump goes into the first ticket thread
+        // message — staff see the complete picture without re-running anything.
+        const caseFileLines = [
+          '🤖 **AI CASE FILE**',
+          `**Confidence:** ${analysis.confidence} • **Severity suggestion:** ${analysis.severityRecommendation}${analysis.offenses.length ? ` • **Offenses:** ${analysis.offenses.join(', ')}` : ''}`,
+          analysis.summary ? `\n**AI Summary:** ${analysis.summary}` : '',
+        ];
+        if (analysis.discordAccounts.length) {
+          caseFileLines.push(`**Discord accounts:** ${analysis.discordAccounts.map((a: any) => `\`${a.id}\` (${a.role})`).join(', ')}`);
+        }
+        if (analysis.vrchatAccounts.length) {
+          caseFileLines.push(`**VRChat accounts:** ${analysis.vrchatAccounts.map((a: any) => `\`${a.id}\` (${a.role})`).join(', ')}`);
+        }
+        if (analysis.missingInfo.length) {
+          caseFileLines.push(`**Missing info:** ${analysis.missingInfo.join(' • ')}`);
+        }
+        const fetchNotes = (geminiResult.linkFetch?.notes || []).filter((n: any) => n.ok);
+        if (fetchNotes.length) {
+          caseFileLines.push(`**Links indexed by AI:** ${fetchNotes.length} opened (${geminiResult.linkFetch.images} image(s) visually analyzed)`);
+        }
+        if (userContext) caseFileLines.push(`\n**Reporter's description:** ${userContext}`);
+        caseFileLines.push(`\n**Raw evidence dump:**\n${evidenceText.slice(0, 2500)}`);
+
+        const report = new Report({
+          targetUserId: targetId,
+          targetDisplayName: String(targetDisplay).slice(0, 100),
+          reporterUserId: `${reporterTag} (${reporterUserId})`,
+          reporterEmail,
+          reason: reportReason,
+          evidenceLinks,
+          vrchatAccount: analysis.primarySubject.vrchatUserId || '',
+          status: 'pending',
+          createdAt: new Date(),
+          messages: [{
+            sender: 'user',
+            content: caseFileLines.filter(Boolean).join('\n').slice(0, 3900),
+            timestamp: new Date(),
+          }],
+        });
+
+        await safeSaveReport(report);
+        await notifyAdmins(
+          'New AI Evidence Report (Premium)',
+          `An AI-analyzed report was filed against **${targetDisplay}** (\`${targetId}\`) by ${reporterTag}.\n**AI confidence:** ${analysis.confidence} • **complete case:** ${analysis.complete ? 'yes' : 'no'}\nReason: ${reportReason.slice(0, 300)}`
+        );
+
+        const baseUrl = process.env.APP_URL || 'https://besafe.network';
+        const embed = new EmbedBuilder()
+          .setTitle(analysis.complete ? '🤖 AI Report Filed — Complete Case' : '🤖 AI Report Filed — Review Pending')
+          .setColor(analysis.complete ? 0x10b981 : 0xd97706)
+          .setDescription(`Your report against **${targetDisplay}** (\`${targetId}\`) was analyzed by AI and filed for staff review.`)
+          .addFields(
+            { name: 'Report ID', value: `\`${report._id}\``, inline: true },
+            { name: 'AI Confidence', value: `\`${analysis.confidence}\``, inline: true },
+            { name: 'Case Complete', value: analysis.complete ? '`yes`' : '`missing details`', inline: true }
+          );
+
+        if (analysis.reason) {
+          embed.addFields({ name: '📝 AI-Written Case Reason', value: analysis.reason.slice(0, 1024), inline: false });
+        }
+        if (analysis.evidence.length) {
+          embed.addFields({
+            name: `📎 Evidence Cataloged (${analysis.evidence.length})`,
+            value: analysis.evidence.slice(0, 5).map((e: any) => `• ${e.url}`).join('\n').slice(0, 1024) + (analysis.evidence.length > 5 ? `\n*…and ${analysis.evidence.length - 5} more*` : ''),
+            inline: false,
+          });
+        }
+        const lf = geminiResult.linkFetch;
+        if (lf && (lf.opened || lf.failed)) {
+          embed.addFields({
+            name: '🔍 Link Indexing',
+            value: `${lf.opened} link(s) opened & read${lf.images ? `, ${lf.images} image(s) visually analyzed` : ''}${lf.failed ? `, ${lf.failed} could not be opened (private/expired)` : ''}`,
+            inline: false,
+          });
+        }
+        if (!analysis.complete && analysis.missingInfo.length) {
+          embed.addFields({
+            name: '⚠️ Missing Information',
+            value: analysis.missingInfo.slice(0, 5).map((m: string) => `• ${m}`).join('\n').slice(0, 1024),
+            inline: false,
+          });
+        }
+        embed.addFields({
+          name: '💬 Track & Reply',
+          value: `[**Open your report ticket**](${baseUrl}/report-reply?id=${report._id}&token=${(report as any).accessToken}) — add screenshots or follow-up evidence there.`,
+          inline: false,
+        });
+        embed.setFooter({ text: `BeSafe Network • AI analysis in ${((Date.now() - analysisStartedAt) / 1000).toFixed(0)}s • standard /report is always free` });
+
+        await interaction.editReply({ embeds: [embed] }).catch(() => null);
+        return;
+      }
 
       if (modalType === 'report_modal' || modalType === 'report_msg_modal') {
         await interaction.deferReply({ ephemeral: true });
