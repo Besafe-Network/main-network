@@ -1996,7 +1996,7 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
 
       if (commandName === 'help') {
         return interaction.reply({
-          content: 'Use `/info` for BeSafe Network information. Commands include `/check`, `/report`, `/setup`, `/verify`, `/link`, `/vrchat-link`, `/vote`, `/age-verify`, `/backup`, `/radio`, `/favorites`, `/reputation`, and moderation tools.',
+          content: 'Use `/info` for BeSafe Network information. Commands include `/check`, `/report`, `/ai-report` (premium AI reporting), `/setup`, `/verify`, `/link`, `/vrchat-link`, `/vote`, `/age-verify`, `/backup`, `/radio`, `/favorites`, `/reputation`, and moderation tools.',
           ephemeral: true,
         });
       }
@@ -2846,7 +2846,7 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
             },
             {
               name: '📜 Command Reference',
-              value: `• \`/check <user>\` — View global standing & ban history\n• \`/report [user]\` — Submit evidence on web portal\n• \`/reputation <user> <+1/-1>\` — Rate user reputation\n• \`/warn <user> <reason>\` — Issue moderation warning\n• \`/radio play <station>\` — Play a radio station in VC\n• \`/radio search <query>\` — Search & play stations\n• \`/favorites\` — Play your saved stations\n• \`/np\` — Now playing station & track\n• \`/volume <1-100>\` — Set radio volume\n• \`/stop\` — Stop radio & disconnect\n• \`/verify\` — Server member verification\n${isAgeVerifyOff ? '• `[DISABLED]` `/age-verify` — (Unsynced / Disabled by Admin)\n' : '• `/age-verify` — Launch manual age verification\n'}• \`/agerole\` — Sync verified age role\n• \`/age-delete\` — Self-service deletion of your own age verification data & records\n• \`/backup <create|list|restore>\` — Server anti-raid backup system\n• \`/setup\` — Link server to web dashboard\n• \`/vote\` — Vote for BeSafe on top.gg`,
+              value: `• \`/check <user>\` — View global standing & ban history\n• \`/report [user]\` — Submit evidence on web portal\n• \`/ai-report\` — 💎 Premium: AI-analyzed evidence reporting (opens drive/doc links, reads screenshots)\n• \`/reputation <user> <+1/-1>\` — Rate user reputation\n• \`/warn <user> <reason>\` — Issue moderation warning\n• \`/radio play <station>\` — Play a radio station in VC\n• \`/radio search <query>\` — Search & play stations\n• \`/favorites\` — Play your saved stations\n• \`/np\` — Now playing station & track\n• \`/volume <1-100>\` — Set radio volume\n• \`/stop\` — Stop radio & disconnect\n• \`/verify\` — Server member verification\n${isAgeVerifyOff ? '• `[DISABLED]` `/age-verify` — (Unsynced / Disabled by Admin)\n' : '• `/age-verify` — Launch manual age verification\n'}• \`/agerole\` — Sync verified age role\n• \`/age-delete\` — Self-service deletion of your own age verification data & records\n• \`/backup <create|list|restore>\` — Server anti-raid backup system\n• \`/setup\` — Link server to web dashboard\n• \`/vote\` — Vote for BeSafe on top.gg`,
               inline: false
             },
             {
