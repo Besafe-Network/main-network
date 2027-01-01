@@ -28,6 +28,8 @@ export interface FetchedLinkContent {
   imageMimeType?: string;
   /** One-line human note: what happened, e.g. "Google Doc exported as text" or the failure reason */
   note: string;
+  /** Drive folder expansion — every file inside, individually fetched */
+  children?: FetchedLinkContent[];
 }
 
 const MAX_REDIRECTS = 3;
@@ -278,7 +280,24 @@ async function fetchDriveFolder(url: string, folderId: string): Promise<FetchedL
     }
     const listing = entries.map((e, i) => `${i + 1}. ${e.name} — https://drive.google.com/file/d/${e.id}/view`).join('\n');
     const text = `GOOGLE DRIVE FOLDER CONTENTS (${entries.length} files shown):\n${listing}`;
-    return { url, ok: true, kind: 'inventory', text: cap(text), note: `Drive folder indexed — ${entries.length} file(s) listed` };
+
+    // Open EVERY file in the folder — screenshots are visually analyzed, text
+    // files read, docs exported. Usernames and ids inside folder contents must
+    // surface exactly like ids in the dump itself. Capped for cost control;
+    // skipped files are still named in the inventory above.
+    const FETCH_PER_FOLDER = 10;
+    const children = await Promise.all(
+      entries.slice(0, FETCH_PER_FOLDER).map(async (entry) => {
+        const childUrl = `https://drive.google.com/file/d/${entry.id}/view`;
+        const child = await fetchDriveFile(childUrl, entry.id);
+        child.note = `${entry.name}: ${child.note}`;
+        return child;
+      })
+    );
+    const childOpened = children.filter((c) => c.ok).length;
+    const childImages = children.filter((c) => c.kind === 'image').length;
+    const note = `Drive folder indexed — ${entries.length} file(s) listed, ${childOpened} opened${childImages ? ` (${childImages} image(s) for visual analysis)` : ''}`;
+    return { url, ok: true, kind: 'inventory', text: cap(text), children, note };
   } catch (e: any) {
     return { url, ok: false, kind: 'none', note: `Drive folder: ${String(e?.message || e).slice(0, 120)}` };
   }
@@ -338,11 +357,24 @@ export interface LinkFetchSummary {
   failedCount: number;
 }
 
+/** Links worth a second-level fetch — documents, images, drive content.
+ *  Random web pages are deliberately excluded: depth-1 crawling is for
+ *  evidence containers, not the open internet. */
+function isDeepIndexableUrl(url: string): boolean {
+  return driveFolderId(url) !== null
+    || googleDocId(url) !== null
+    || driveFileId(url) !== null
+    || /\.(png|jpe?g|webp|gif|txt|log|md|csv|json)(\?|#|$)/i.test(url)
+    || /cdn\.discordapp\.com|media\.discordapp\.net/i.test(url);
+}
+
 /**
  * Fetch a batch of evidence URLs with hard caps — input links first.
+ * Deep indexing: drive folder files are opened individually, and links to
+ * documents/images found INSIDE fetched content are followed one level deep.
  * Never throws; every failure is captured per-link in the result notes.
  */
-export async function fetchEvidenceLinks(urls: string[], { maxLinks = 10, maxImages = 6 }: { maxLinks?: number; maxImages?: number } = {}): Promise<LinkFetchSummary> {
+export async function fetchEvidenceLinks(urls: string[], { maxLinks = 10, maxImages = 10, maxDeepLinks = 6 }: { maxLinks?: number; maxImages?: number; maxDeepLinks?: number } = {}): Promise<LinkFetchSummary> {
   const deduped: string[] = [];
   for (const u of urls) {
     const url = String(u || '').trim();
@@ -350,7 +382,53 @@ export async function fetchEvidenceLinks(urls: string[], { maxLinks = 10, maxIma
     if (deduped.length >= maxLinks) break;
   }
   // Fan out in parallel — total wall time stays near the 12s per-link timeout
-  const results = await Promise.all(deduped.map((u) => fetchLinkContent(u)));
+  const firstLevel = await Promise.all(deduped.map((u) => fetchLinkContent(u)));
+
+  // Flatten drive-folder children into first-class results — every file in
+  // the folder is individually opened, read, and visually analyzed.
+  const results: FetchedLinkContent[] = [];
+  const seenUrls = new Set<string>(deduped);
+  for (const r of firstLevel) {
+    const children = r.children;
+    delete r.children;
+    results.push(r);
+    for (const child of children || []) {
+      if (seenUrls.has(child.url)) continue;
+      seenUrls.add(child.url);
+      results.push(child);
+    }
+  }
+
+  // Depth-1 follow: links to documents/images discovered inside fetched text.
+  // This is what "check every link" means for nested evidence — a doc that
+  // references screenshots or further drive folders actually gets opened.
+  const deepUrls: string[] = [];
+  for (const r of results) {
+    if ((r.kind !== 'text' && r.kind !== 'inventory') || !r.text) continue;
+    for (const m of r.text.matchAll(/https?:\/\/[^\s<>"')\]]+/gi)) {
+      const url = m[0].replace(/[.,;!?]+$/, '');
+      if (seenUrls.has(url) || !isDeepIndexableUrl(url)) continue;
+      seenUrls.add(url);
+      deepUrls.push(url);
+      if (deepUrls.length >= maxDeepLinks) break;
+    }
+    if (deepUrls.length >= maxDeepLinks) break;
+  }
+  if (deepUrls.length) {
+    const deepResults = await Promise.all(deepUrls.map((u) => fetchLinkContent(u)));
+    for (const r of deepResults) {
+      r.note = `linked inside evidence: ${r.note}`;
+      // Deep folder expansion would explode cost — flatten one level only
+      const children = r.children;
+      delete r.children;
+      results.push(r);
+      for (const child of (children || []).slice(0, 5)) {
+        if (seenUrls.has(child.url)) continue;
+        seenUrls.add(child.url);
+        results.push(child);
+      }
+    }
+  }
 
   // Enforce the image budget: downgrade excess images to notes
   let imageCount = 0;

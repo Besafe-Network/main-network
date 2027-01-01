@@ -2818,13 +2818,18 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
           thumbnail: { url: 'https://cdn-icons-png.flaticon.com/512/2092/2092663.png' },
           fields: [
             {
-              name: '🌐 Threat Intelligence & Global Banlist',
-              value: '• **Global Banlist:** Synchronized ban enforcement across connected servers.\n• **Reputation System:** Community-driven trust scores and rating history.\n• **Auto-Moderation:** Instant containment of known threats and bad actors.',
+              name: '💎 Premium AI Evidence Reporting',
+              value: '• `/ai-report` — File a report with full AI analysis: the AI reads your entire evidence dump and files a structured case for staff.\n• **Deep link indexing:** Google Drive folders are opened file-by-file, Google Docs/Sheets exported, images & screenshots visually read — every username, Discord ID and VRChat id extracted automatically.\n• **Context menus:** right-click any user → *AI Report User*, or any message → *AI Report Message*.\n• Requires the **BeSafe Personal** subscription. Standard `/report` stays free forever.',
               inline: false
             },
             {
-              name: '📻 Internet Radio (radio-browser.info)',
-              value: '• `/radio search <query>` — Find stations and play them with buttons.\n• `/radio play <station>` — Play a station by name or UUID.\n• `/radio favorite <station>` — Save a station to your favorites.\n• `/favorites` — Play your saved stations.\n• `/np` — Show current station & track info.\n• `/volume <1-100>` — Adjust playback volume.\n• `/stop` — Stop radio and leave voice channel.',
+              name: '🌐 Threat Intelligence & Global Banlist',
+              value: '• **Global Banlist:** Synchronized ban enforcement across connected servers.\n• **Reputation System:** Community-driven trust scores and rating history.\n• **Auto-Moderation:** Instant containment of known threats and bad actors.\n• **Ban-Evasion Detection:** Cross-platform identity graph catches banned users rejoining on linked accounts.',
+              inline: false
+            },
+            {
+              name: '🛡️ Server Protection Suite',
+              value: '• **Raid Detection:** Automatic lockdown when raid patterns are detected.\n• **Scam-Link Defense:** Network-shared phishing blocklist, enforced in real time — even obfuscated links.\n• **Anti-Nuke Monitoring:** Audit-log surveillance alerts on destructive staff actions.\n• **Alt-Account Policy:** Fresh accounts can be quarantined automatically.\n• **Modmail:** Staff thread system for member reports.\n• **Weekly Security Digest:** Per-server security summaries.',
               inline: false
             },
             {
@@ -2841,12 +2846,17 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
             },
             {
               name: '🎮 VRChat Group Moderation & Sync',
-              value: '• **Cross-Platform Sync:** Automatically sync Discord bans to VRChat Groups.\n• **Group Bot Integration:** Automated bot invite and group member moderation.',
+              value: '• **Cross-Platform Sync:** Automatically sync Discord bans to VRChat Groups.\n• **Group Bot Integration:** Automated bot invite and group member moderation.\n• **Instance Control:** `/instances` and `/close-instance` for emergency raid shutdowns.',
               inline: false
             },
             {
-              name: '📜 Command Reference',
-              value: `• \`/check <user>\` — View global standing & ban history\n• \`/report [user]\` — Submit evidence on web portal\n• \`/ai-report\` — 💎 Premium: AI-analyzed evidence reporting (opens drive/doc links, reads screenshots)\n• \`/reputation <user> <+1/-1>\` — Rate user reputation\n• \`/warn <user> <reason>\` — Issue moderation warning\n• \`/radio play <station>\` — Play a radio station in VC\n• \`/radio search <query>\` — Search & play stations\n• \`/favorites\` — Play your saved stations\n• \`/np\` — Now playing station & track\n• \`/volume <1-100>\` — Set radio volume\n• \`/stop\` — Stop radio & disconnect\n• \`/verify\` — Server member verification\n${isAgeVerifyOff ? '• `[DISABLED]` `/age-verify` — (Unsynced / Disabled by Admin)\n' : '• `/age-verify` — Launch manual age verification\n'}• \`/agerole\` — Sync verified age role\n• \`/age-delete\` — Self-service deletion of your own age verification data & records\n• \`/backup <create|list|restore>\` — Server anti-raid backup system\n• \`/setup\` — Link server to web dashboard\n• \`/vote\` — Vote for BeSafe on top.gg`,
+              name: '📜 Commands — Safety & Utility',
+              value: `• \`/check\` — Global standing, ban history, VRChat links, case lookup\n• \`/report\` — Free standard safety report (web portal)\n• \`/ai-report\` — 💎 Premium AI evidence report\n• \`/reputation\` — Rate a user +1/-1\n• \`/verify\` — Server member verification\n• \`/link\` — Link your account to the web dashboard\n• \`/vrchat-link\` — Link your VRChat account\n• \`/vote\` — Support BeSafe on top.gg\n• \`/setup\` — Link this server to the dashboard (admin)\n• \`/backup\` — Anti-raid snapshots (admin)\n• \`/warn\` — Issue a warning (staff)\n• \`/agecheck\` — Age-verification status lookup (staff)\n**Right-click context menus:** Check User Status • Report User • Report Message • AI Report User • AI Report Message`,
+              inline: false
+            },
+            {
+              name: '📜 Commands — Age & Radio',
+              value: `${isAgeVerifyOff ? '• `[DISABLED]` `/age-verify` — unsynced by admin\n' : '• `/age-verify` — Manual age verification\n'}• \`/agerole\` — Sync your verified age role\n• \`/age-delete\` — Erase your own verification data\n• \`/radio play\` — Play a station in voice chat\n• \`/radio search\` — Find stations worldwide\n• \`/radio favorite\` — Save stations\n• \`/favorites\` — Your saved stations\n• \`/np\` — Now playing info\n• \`/volume\` — Playback volume\n• \`/stop\` — Stop radio & disconnect\n• \`/instances\` — List live VRChat group instances\n• \`/close-instance\` — Emergency instance shutdown`,
               inline: false
             },
             {
@@ -3645,7 +3655,9 @@ export function createDashboardDiscordRuntime(context: any, shardConfig?: ShardC
           return interaction.editReply({ content: `❌ AI analysis failed — ${e?.transient ? 'the AI is temporarily overloaded, try again in a few minutes' : 'upstream error'}. Your cooldown was reset. You can still file a standard report with \`/report\`.` }).catch(() => null);
         }
 
-        const analysis = mergeAnalysis(geminiResult.analysis, evidenceText, links, geminiResult.linkFetchTexts || '');
+        const analysis = mergeAnalysis(geminiResult.analysis, evidenceText, links, geminiResult.linkFetchTexts || '', {
+          imagesAttached: (geminiResult.linkFetch?.images || 0) > 0,
+        });
 
         // Resolve the offender identifier — without one the report cannot be
         // routed, so refuse honestly instead of filing a useless ticket.

@@ -75,6 +75,7 @@ const ANALYSIS_SCHEMA = {
           id: { type: 'string' },
           username: { type: 'string' },
           role: { type: 'string', enum: ['primary', 'alt', 'associate', 'victim', 'witness', 'unknown'] },
+          source: { type: 'string', enum: ['text', 'image'], description: 'where this id was seen — the text input, or visually inside an attached image' },
         },
       },
     },
@@ -86,6 +87,7 @@ const ANALYSIS_SCHEMA = {
           id: { type: 'string' },
           username: { type: 'string' },
           role: { type: 'string', enum: ['primary', 'alt', 'associate', 'victim', 'witness', 'unknown'] },
+          source: { type: 'string', enum: ['text', 'image'], description: 'where this id was seen — the text input, or visually inside an attached image' },
         },
       },
     },
@@ -142,7 +144,7 @@ Critical rules:
 - Discord IDs are 15-25 digit numbers. Not every long number is a Discord ID — message IDs and other numbers exist; use context.
 - VRChat ids start with usr_ followed by hex characters and dashes. vrchat.com/home/user/<usr_...> links contain them.
 - Evidence links are often OPENED for you — their extracted text content appears in appendix sections, and images are attached directly for visual analysis. Use them as first-class evidence. When an appendix says a link could not be opened (private, expired, login-required), say so in the evidence description and missingInfo.
-- Screenshots/images attached to the request are evidence: read them, transcribe relevant chat content, ids and usernames visible in them.
+- Screenshots/images attached to the request are evidence: read them, transcribe relevant chat content, ids and usernames visible in them. For every account id you ONLY saw inside an image (not in the text input), set its source field to "image" — and only do so when the id is clearly legible. Ids from text keep source "text".
 - When the dump is about multiple offenders, pick the most evidenced one as primary and list the others as associates.
 - Be factual and neutral. No accusations beyond what the evidence supports — reflect uncertainty in confidence and missingInfo.`;
 
@@ -199,11 +201,20 @@ export async function analyzeEvidenceWithGemini(params: {
 
   const appendixes: string[] = [];
   const imageParts: any[] = [];
+  // Deep indexing (folder expansion + second-level links) can produce dozens
+  // of fetched documents — cap the total prompt budget or token costs explode.
+  const APPENDIX_BUDGET = 120000;
+  let appendixUsed = 0;
   for (const result of linkFetch.results) {
     if (result.kind === 'image' && result.imageBase64 && result.imageMimeType) {
       imageParts.push({ inlineData: { mimeType: result.imageMimeType, data: result.imageBase64 } });
       appendixes.push(`IMAGE EVIDENCE ATTACHED: ${result.url} — the image content itself is attached to this request as visual input; read/transcribe it.`);
     } else if ((result.kind === 'text' || result.kind === 'inventory') && result.text) {
+      if (appendixUsed + result.text.length > APPENDIX_BUDGET) {
+        appendixes.push(`CONTENT TRUNCATED: ${result.url} — fetched but omitted from the AI prompt because the total indexing budget was reached; its identifiers are still extracted deterministically.`);
+        continue;
+      }
+      appendixUsed += result.text.length;
       appendixes.push(`===== BEGIN FETCHED CONTENT: ${result.url} =====\n${result.text}\n===== END FETCHED CONTENT: ${result.url} =====`);
     } else {
       appendixes.push(`LINK COULD NOT BE OPENED: ${result.url} — ${result.note}`);
@@ -280,7 +291,7 @@ export async function analyzeEvidenceWithGemini(params: {
       .filter((r) => (r.kind === 'text' || r.kind === 'inventory') && r.text)
       .map((r) => r.text)
       .join('\n')
-      .slice(0, 200000),
+      .slice(0, 400000),
   };
 }
 
@@ -293,8 +304,15 @@ export async function analyzeEvidenceWithGemini(params: {
  * `fetchedContent` is the text extracted from opened evidence links: it is
  * deterministic ground truth exactly like the dump itself, so ids and URLs
  * discovered *inside* a shared Google Doc or chat log validate against it.
+ *
+ * `opts.imagesAttached` enables the image provenance channel: ids the AI
+ * transcribed from screenshots cannot exist in any text, so they cannot be
+ * regex-verified. They are only accepted when the AI explicitly declared
+ * source "image" AND images were genuinely attached to the analysis — and
+ * they are marked provenance 'image' so downstream consumers can tell
+ * transcription apart from verbatim extraction.
  */
-export function mergeAnalysis(aiResult: any, sourceText: string, inputLinks: string[], fetchedContent = '') {
+export function mergeAnalysis(aiResult: any, sourceText: string, inputLinks: string[], fetchedContent = '', opts: { imagesAttached?: boolean } = {}) {
   const source = `${sourceText}\n${inputLinks.join('\n')}\n${fetchedContent}`;
   const truth = extractIdentifiers(source);
   const inSource = (id: string) => id && source.includes(id);
@@ -307,16 +325,28 @@ export function mergeAnalysis(aiResult: any, sourceText: string, inputLinks: str
   // message/channel snowflakes that are not users, and merging them into the
   // account list as 'unknown' would bury the real offenders under noise.
   // Nothing is lost: every snowflake in the dump still reaches the response.
+  // Image-transcription channel: format-valid, declared as image-sourced, and
+  // only when images were genuinely attached. Everything else still requires
+  // literal presence in the text ground truth.
+  const validImageDiscord = (id: any, declaredSource: any) =>
+    !!opts.imagesAttached && declaredSource === 'image' && typeof id === 'string' && /^\d{15,25}$/.test(id);
+  const validImageVrc = (id: any, declaredSource: any) =>
+    !!opts.imagesAttached && declaredSource === 'image' && typeof id === 'string' && /^usr_[\w-]{8,64}$/.test(id);
+
   const discordAccounts: any[] = [];
   const seenDiscord = new Set<string>();
   for (const acc of Array.isArray(aiResult?.discordAccounts) ? aiResult.discordAccounts : []) {
-    if (!validDiscord(acc?.id) || seenDiscord.has(acc.id)) continue;
+    if (seenDiscord.has(acc?.id)) continue;
+    const verbatim = validDiscord(acc?.id);
+    const fromImage = !verbatim && validImageDiscord(acc?.id, acc?.source);
+    if (!verbatim && !fromImage) continue;
     seenDiscord.add(acc.id);
     discordAccounts.push({
       id: acc.id,
       username: typeof acc.username === 'string' ? acc.username.slice(0, 100) : '',
       role: ['primary', 'alt', 'associate', 'victim', 'witness'].includes(acc?.role) ? acc.role : 'unknown',
       profileUrl: `https://discord.com/users/${acc.id}`,
+      provenance: verbatim ? 'verbatim' : 'image',
     });
   }
   const unclassifiedDiscordIds: string[] = [];
@@ -330,14 +360,19 @@ export function mergeAnalysis(aiResult: any, sourceText: string, inputLinks: str
   const vrchatAccounts: any[] = [];
   const seenVrc = new Set<string>();
   for (const acc of Array.isArray(aiResult?.vrchatAccounts) ? aiResult.vrchatAccounts : []) {
-    const id = validVrc(acc?.id) ? acc.id : (typeof acc?.id === 'string' ? (acc.id.match(/usr_[a-zA-Z0-9_-]{8,64}/) || [null])[0] : null);
-    if (!id || !validVrc(id) || seenVrc.has(id)) continue;
+    const extracted = typeof acc?.id === 'string' ? (acc.id.match(/usr_[a-zA-Z0-9_-]{8,64}/) || [null])[0] : null;
+    const id = validVrc(acc?.id) ? acc.id : extracted;
+    if (!id || seenVrc.has(id)) continue;
+    const verbatim = validVrc(id);
+    const fromImage = !verbatim && validImageVrc(id, acc?.source);
+    if (!verbatim && !fromImage) continue;
     seenVrc.add(id);
     vrchatAccounts.push({
       id,
       username: typeof acc.username === 'string' ? acc.username.slice(0, 100) : '',
       role: ['primary', 'alt', 'associate', 'victim', 'witness'].includes(acc?.role) ? acc.role : 'unknown',
       profileUrl: `https://vrchat.com/home/user/${id}`,
+      provenance: verbatim ? 'verbatim' : 'image',
     });
   }
   for (const id of truth.vrchatUserIds) {

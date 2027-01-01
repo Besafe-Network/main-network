@@ -1592,7 +1592,9 @@ export function registerApiV2Routes(app: express.Express, context: any) {
       // Fetched link contents are ground truth too — ids and URLs discovered
       // inside shared documents must validate, or indexing links would be
       // pointless (everything found in them would be dropped as unverifiable).
-      const analysis = mergeAnalysis(geminiResult.analysis, content, links, geminiResult.linkFetchTexts || '');
+      const analysis = mergeAnalysis(geminiResult.analysis, content, links, geminiResult.linkFetchTexts || '', {
+        imagesAttached: (geminiResult.linkFetch?.images || 0) > 0,
+      });
 
       await new Log({
         action: 'API_EVIDENCE_ANALYSIS',
